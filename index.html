@@ -154,6 +154,17 @@ li.take button{min-height:40px;padding:6px 12px;font-size:14px}
 </section>
 
 <section class="card">
+<h2>いいとこどり</h2>
+<p class="note">サビだけ別テイクに差し替える、といったつなぎ編集ができます。「確認の開始位置」で切り替えたい場所に合わせて、使うテイクを選んで「ここから切り替え」を押します。0:00に切り替えを置くと、最初からのテイクも変えられます。</p>
+<label class="f" style="margin-bottom:10px">使うテイク
+<select id="compTake"></select></label>
+<button id="compAdd" class="sub" type="button" style="width:100%">ここから切り替え</button>
+<ul id="compList"></ul>
+<p class="note" id="compNote">今は1つのテイクだけです。切り替えを足すと、試聴と書き出しに反映されます。</p>
+<button id="compClear" class="sub" type="button" style="width:100%">いいとこどりをやめる</button>
+</section>
+
+<section class="card">
 <h2>書き出し</h2>
 <label class="f" style="margin-bottom:10px">書き出す内容
 <select id="kind"><option value="vocal">声だけ</option><option value="mix">伴奏＋声（合体）</option><option value="both">両方</option></select></label>
@@ -352,9 +363,10 @@ function drawTakes(){
     var sp=document.createElement('span');sp.textContent=t.name+'（'+fmt(t.data.length/t.sr)+'）';
     lb.appendChild(rd);lb.appendChild(sp);
     var del=document.createElement('button');del.type='button';del.className='sub';del.textContent='削除';
-    del.addEventListener('click',function(){takes.splice(i,1);if(sel>=takes.length)sel=takes.length-1;drawTakes()});
+    del.addEventListener('click',function(){var did=t.id;takes.splice(i,1);compSegs=compSegs.filter(function(s){return s.tid!==did});if(sel>=takes.length)sel=takes.length-1;drawTakes()});
     li.appendChild(lb);li.appendChild(del);ul.appendChild(li);
   });
+  drawComp();
 }
 
 // 声の切り出し（ズレ補正と伴奏の長さをそろえる）
@@ -365,27 +377,79 @@ function slice(t){
   if(avail>0)out.set(t.data.subarray(st,st+avail),0);return out;
 }
 
+// いいとこどり（区間ごとにテイクを切り替える）
+var compSegs=[];
+function compListFull(){
+  var arr=compSegs.slice();
+  if(sel>=0&&takes[sel]&&!arr.some(function(s){return s.at===0}))arr.push({at:0,tid:takes[sel].id});
+  return arr.sort(function(a,b){return a.at-b.at});
+}
+function vocalSource(){
+  if(compSegs.length&&backing){
+    var full=compListFull(),valid=full.filter(function(s){return takes.some(function(t){return t.id===s.tid})});
+    if(valid.length){
+      var sr=0,i,j;
+      for(i=0;i<valid.length;i++){var tt=takes.find(function(x){return x.id===valid[i].tid});if(tt){sr=tt.sr;break}}
+      var len=Math.round(backing.duration*sr),out=new Float32Array(len);
+      for(i=0;i<valid.length;i++){
+        var tk=takes.find(function(x){return x.id===valid[i].tid});if(!tk)continue;
+        var a=slice(tk),s0=Math.round(valid[i].at*sr),s1=(i+1<valid.length)?Math.round(valid[i+1].at*sr):len;
+        if(s1>len)s1=len;
+        for(j=s0;j<s1&&j<a.length;j++)out[j]=a[j];
+      }
+      return {data:out,sr:sr,name:'いいとこどり',id:'comp'};
+    }
+  }
+  if(sel>=0&&takes[sel]){var t=takes[sel];return {data:slice(t),sr:t.sr,name:t.name,id:'take'+t.id}}
+  return null;
+}
+function drawComp(){
+  var sc=$('compTake');if(!sc)return;
+  var cur=sc.value;sc.textContent='';
+  takes.forEach(function(t){var o=document.createElement('option');o.value=t.id;o.textContent=t.name;sc.appendChild(o)});
+  if(sel>=0&&takes[sel])sc.value=takes[sel].id;else if(cur)sc.value=cur;
+  var ul=$('compList');ul.textContent='';
+  compSegs.slice().sort(function(a,b){return a.at-b.at}).forEach(function(sg){
+    var t=takes.find(function(x){return x.id===sg.tid});
+    var li=document.createElement('li');li.className='take';
+    var sp=document.createElement('span');sp.textContent=fmt(sg.at)+'〜 '+(t?t.name:'（テイク削除済み）');
+    var del=document.createElement('button');del.type='button';del.className='sub';del.textContent='削除';
+    del.addEventListener('click',function(){compSegs=compSegs.filter(function(x){return !(x.at===sg.at&&x.tid===sg.tid)});drawComp()});
+    li.appendChild(sp);li.appendChild(del);ul.appendChild(li);
+  });
+  $('compNote').textContent=compSegs.length?('切り替え'+compSegs.length+'件。試聴と書き出しは、いいとこどりで作られます。'):'今は1つのテイクだけです。切り替えを足すと、試聴と書き出しに反映されます。';
+}
+
 // 試聴
 var imp=null;
 function impulse(c){if(imp)return imp;var n=Math.floor(c.sampleRate*1.8);imp=c.createBuffer(2,n,c.sampleRate);
   for(var ch=0;ch<2;ch++){var d=imp.getChannelData(ch);for(var i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,3)}return imp}
 function play(){
   if(!backing){say('先に伴奏を選んでください');return}
-  if(sel<0||!takes[sel]){say('先に録音してください');return}
+  if(!vocalSource()){say('先に録音してください');return}
   playFrom(+$('seek').value||0);
 }
 function playFrom(from){
-  if(!backing||sel<0||!takes[sel])return;
+  var vs=vocalSource();if(!backing||!vs)return;
   if(backing.duration)from=Math.min(Math.max(0,from),Math.max(0,backing.duration-0.2));
-  stopPlay();var c=ac(),t=takes[sel],v=slice(t),vb=c.createBuffer(1,v.length,t.sr);vb.getChannelData(0).set(v);
+  stopPlay();var c=ac(),v=vs.data,vb=c.createBuffer(1,v.length,vs.sr);vb.getChannelData(0).set(v);
   var t0=c.currentTime+0.1,b=c.createBufferSource(),bg=c.createGain(),s=c.createBufferSource(),vg=c.createGain(),cv=c.createConvolver(),wg=c.createGain();
   b.buffer=backing;bg.gain.value=+$('vb').value;b.connect(bg);bg.connect(c.destination);
   s.buffer=vb;vg.gain.value=+$('vv').value;s.connect(vg);vg.connect(c.destination);
   cv.buffer=impulse(c);wg.gain.value=+$('rv').value;vg.connect(cv);cv.connect(wg);wg.connect(c.destination);
-  b.start(t0,from);s.start(t0,from);pl=[b,s];plFrom=from;plT0=t0;b.onended=function(){pl=null;say('')};say(t.name+'を再生中'+(from>0?'（'+fmt(from)+'から）':''));
+  b.start(t0,from);s.start(t0,from);pl=[b,s];plFrom=from;plT0=t0;b.onended=function(){pl=null;say('')};say(vs.name+'を再生中'+(from>0?'（'+fmt(from)+'から）':''));
 }
 function stopPlay(){if(pl){pl.forEach(function(n){try{n.onended=null;n.stop()}catch(e){}});pl=null;say('')}}
 $('play').addEventListener('click',play);$('stop').addEventListener('click',function(){if(rec)stopRec();stopPlay()});
+$('compAdd').addEventListener('click',function(){
+  if(!backing){say('先に伴奏を選んでください');return}
+  if(!takes.length){say('先に録音してください');return}
+  var tid=+$('compTake').value,at=Math.round(+$('seek').value);
+  compSegs=compSegs.filter(function(s){return s.at!==at});
+  compSegs.push({at:at,tid:tid});
+  drawComp();say(fmt(at)+'から切り替えを追加しました');
+});
+$('compClear').addEventListener('click',function(){compSegs=[];drawComp();say('いいとこどりをやめました')});
 
 // 書き出し（WAV → zip）
 var tbl=null;
@@ -424,16 +488,17 @@ function mixdown(t,v){
   cv.buffer=impulse(oc);wg.gain.value=+$('rv').value;vg.connect(cv);cv.connect(wg);wg.connect(oc.destination);
   b.start(0);s.start(0);
   return oc.startRendering().then(function(r){return[r.getChannelData(0),r.getChannelData(1)]})}
-function buildFiles(t,k){
-  var nm='take'+t.id,files=[],v=slice(t);
-  if(k!=='mix')files.push({name:'vocal-'+nm+'.wav',data:wavN([v],t.sr)});
+function buildFiles(vs,k){
+  var nm=vs.id,files=[],v=vs.data;
+  if(k!=='mix')files.push({name:'vocal-'+nm+'.wav',data:wavN([v],vs.sr)});
   if(k==='vocal')return Promise.resolve(files);
-  return mixdown(t,v).then(function(ch){files.push({name:'mix-'+nm+'.wav',data:wavN(ch,t.sr)});return files})}
+  return mixdown(vs,v).then(function(ch){files.push({name:'mix-'+nm+'.wav',data:wavN(ch,vs.sr)});return files})}
 $('exp').addEventListener('click',function(){
-  if(sel<0||!takes[sel]){$('expnote').textContent='先に録音して、テイクを選んでください。';return}
+  var vs=vocalSource();
+  if(!vs){$('expnote').textContent='先に録音して、テイクを選んでください。';return}
   if(!dl)return;
-  var t=takes[sel],k=$('kind').value;$('expnote').textContent='書き出し中…';
-  buildFiles(t,k).then(function(fs){return dl.save({filename:k+'-take'+t.id+'.zip',data:zipN(fs)})}).then(function(){$('expnote').textContent='保存しました。zipを開くとWAVが入っています。'})
+  var k=$('kind').value;$('expnote').textContent='書き出し中…';
+  buildFiles(vs,k).then(function(fs){return dl.save({filename:k+'-'+vs.id+'.zip',data:zipN(fs)})}).then(function(){$('expnote').textContent='保存しました。zipを開くとWAVが入っています。'})
   .catch(function(e){$('expnote').textContent=(e&&e.code==='declined')?'保存をやめました。':'保存できませんでした。もう一度お試しください。'});
 });
 // テーマ切替（昼／夜／ピンク／ポップ）
