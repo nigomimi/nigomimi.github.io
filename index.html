@@ -149,6 +149,13 @@ li.take button{min-height:40px;padding:6px 12px;font-size:14px}
 <div class="sl"><span>リバーブ（試聴のみ）</span><input id="rv" type="range" min="0" max="0.6" step="0.01" value="0.15"><output id="rvo">15</output></div>
 <div class="sl"><span>ズレ補正</span><input id="off" type="range" min="0" max="300" step="5" value="0"><output id="offo">0ms</output></div>
 <p class="note">声が伴奏より遅れて聞こえるときは、ズレ補正を右へ動かします。書き出しにも反映されます。</p>
+<div style="margin-top:12px">
+<button id="calSelf" class="sub" type="button" style="width:100%">① 端末の自己申告を目安に入れる</button>
+<p class="note" id="calSelfNote"></p>
+<button id="calMeas" class="sub" type="button" style="width:100%">② テスト音で測る</button>
+<p class="note" id="calMeasNote">イヤホンをつけて、音量をふだん歌うくらいにしてください。「ピッ」が3回鳴って、その音をマイクが拾うまでの時間から遅れを測ります。イヤホンマイクがいちばん拾いやすいです。</p>
+<p class="note">③ 手動は上のズレ補正スライダーです。再生中に動かすと、その場所からすぐ聞き直せます。</p>
+</div>
 <div class="sl"><span>確認の開始位置</span><input id="seek" type="range" min="0" max="0" step="1" value="0"><output id="seeko">0:00</output></div>
 <p class="note">ズレ補正の確認は、聞きたい場所から始められます。再生中にズレ補正を動かすと、その場所からすぐ聞き直せます。音量・リバーブ・ズレ補正・マイクの選択は、この端末に自動で保存されます。</p>
 </section>
@@ -212,7 +219,59 @@ $('off').addEventListener('input',function(){
   },180);
 });
 
-// テンポの自動判定（音の立ち上がりの周期から推定）
+// ズレ補正のお助け（①自己申告 ②テスト音で実測）
+function setOff(ms){
+  ms=Math.max(0,Math.min(300,Math.round(ms)));
+  var s=$('off');s.value=ms;s.dispatchEvent(new Event('input'));
+  return ms;
+}
+$('calSelf').addEventListener('click',function(){
+  var c=ac(),bl=(typeof c.baseLatency==='number'&&isFinite(c.baseLatency))?c.baseLatency:null,
+      ol=(typeof c.outputLatency==='number'&&isFinite(c.outputLatency)&&c.outputLatency>0)?c.outputLatency:null;
+  if(bl===null&&ol===null){$('calSelfNote').textContent='この端末・ブラウザでは、自己申告の数字が取れませんでした。②か③を使ってください。';return}
+  var use=(ol!==null)?ol:bl,ms=setOff(use*1000);
+  $('calSelfNote').textContent='自己申告は約'+ms+'ms（'+(ol!==null?'出力の申告':'基本の申告')+(bl!==null?'、基本分は約'+Math.round(bl*1000)+'ms':'')+'）をズレ補正に入れました。これは再生側だけの目安です。録音側の遅れは②で測れます。';
+});
+
+var calBusy=false;
+$('calMeas').addEventListener('click',function(){
+  if(calBusy)return;
+  if(rec){$('calMeasNote').textContent='録音中は測れません。録音を止めてから押してください。';return}
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){$('calMeasNote').textContent='このブラウザではマイクが使えないため、測れませんでした。';return}
+  stopPlay();calBusy=true;
+  var note=$('calMeasNote');note.textContent='測定中…「ピッ」が3回鳴ります。鳴り終わるまで静かにしていてください。';
+  var c=ac();
+  navigator.mediaDevices.getUserMedia(micC()).then(function(stream){
+    var src=c.createMediaStreamSource(stream),proc=c.createScriptProcessor(2048,1,1),mute=c.createGain();mute.gain.value=0;
+    var chunks=[],first=null,sr=c.sampleRate;
+    proc.onaudioprocess=function(e){var d=e.inputBuffer.getChannelData(0);if(first===null)first=e.playbackTime||c.currentTime;chunks.push(new Float32Array(d))};
+    src.connect(proc);proc.connect(mute);mute.connect(c.destination);
+    var t0=c.currentTime+0.5,Ts=[t0+0.3,t0+1.1,t0+1.9];
+    Ts.forEach(function(t){click(t,true)});
+    var waitMs=Math.round((Ts[2]+0.7-c.currentTime)*1000);
+    setTimeout(function(){
+      proc.onaudioprocess=null;try{src.disconnect();proc.disconnect();mute.disconnect()}catch(e){}
+      stopTracks(stream);calBusy=false;
+      var n=0;chunks.forEach(function(ch){n+=ch.length});
+      var all=new Float32Array(n),p=0;chunks.forEach(function(ch){all.set(ch,p);p+=ch.length});
+      if(first===null||!all.length){note.textContent='測れませんでした。もう一度お試しください。';return}
+      // 静かな部分のノイズ量をはかる（1回目のクリックの少し前）
+      var p1=Math.round((Ts[0]-first)*sr),n0=Math.max(0,p1-Math.round(0.45*sr)),n1=Math.max(0,p1-Math.round(0.1*sr)),rms=0,cnt=0,i;
+      for(i=n0;i<n1&&i<all.length;i++){rms+=all[i]*all[i];cnt++}
+      rms=cnt?Math.sqrt(rms/cnt):0;
+      var thr=Math.max(0.02,rms*6),found=[];
+      Ts.forEach(function(T){
+        var pos=Math.round((T-first)*sr),w=Math.round(0.35*sr),hit=-1;
+        for(var j=Math.max(0,pos-w);j<Math.min(all.length,pos+w);j++){if(Math.abs(all[j])>thr){hit=j;break}}
+        if(hit>=0)found.push((hit-pos)/sr*1000);
+      });
+      if(found.length<2){note.textContent='テスト音を拾えませんでした（'+found.length+'/3回）。イヤホンの音量を上げるか、マイクを耳の近くにして、もう一度どうぞ。ダメな時は③の手動で合わせてください。';return}
+      found.sort(function(a,b){return a-b});
+      var med=found[Math.floor(found.length/2)],ms=setOff(med);
+      note.textContent='実測できました。遅れは約'+ms+'ms（'+found.length+'/3回検出）→ ズレ補正に入れました。歌って確認してみてください。'+(med<10?' ※とても小さい値です。スピーカーの音を直接拾った可能性があるので、イヤホンで測るのがおすすめです。':'');
+    },Math.max(200,waitMs));
+  }).catch(function(e){calBusy=false;note.textContent=micErr(e)});
+});
 function detectBpm(buf){
   try{
     var sr=buf.sampleRate,a=buf.getChannelData(0),b=buf.numberOfChannels>1?buf.getChannelData(1):null,hop=256,n=Math.min(Math.floor(a.length/hop),Math.floor(90*sr/hop));
