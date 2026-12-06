@@ -52,6 +52,8 @@ button:focus-visible,.btn:focus-within,input:focus-visible,select:focus-visible{
 .row>*{flex:1 1 auto}
 label.f{display:flex;flex-direction:column;gap:2px;font-size:14px;color:var(--muted)}
 input[type=number],select{font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);min-height:44px;width:100%}
+textarea{font:inherit;font-size:17px;line-height:1.8;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);width:100%;resize:vertical}
+textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 input[type=range]{width:100%;accent-color:var(--accent)}
 .sl{display:grid;grid-template-columns:7.5em 1fr 3.6em;gap:8px;align-items:center;font-size:14px;margin:6px 0}
 .sl output{text-align:right;color:var(--muted)}
@@ -120,6 +122,13 @@ li.take button{min-height:40px;padding:6px 12px;font-size:14px}
 <p class="note" id="micnow">今のマイク：まだ確認していません</p>
 <p class="note" id="micnote">イヤホンマイクやオーディオインターフェースは、つないでから読み込み、ここで選びます。</p>
 <p class="note" id="miciphone" style="display:none">外部マイクは、先に挿してからページを開いてください。</p>
+</section>
+
+<section class="card">
+<h2>歌詞</h2>
+<textarea id="lyr" rows="9" placeholder="ここに歌詞を貼り付けると、歌いながら見られます"></textarea>
+<button id="lyrClear" class="sub" type="button" style="margin-top:10px">歌詞を消す</button>
+<p class="note">歌詞はこの端末に自動で保存されます。曲を変えたら貼り直してください。</p>
 </section>
 
 <section class="card">
@@ -202,6 +211,11 @@ function off(){dl={save:function(r){return new Promise(function(res){var u=URL.c
 
 // 設定の保存（この端末のブラウザにだけ保存される）
 var SKEY='vocal-settings',savedSettings=null;
+// 歌詞は端末に保存する
+var LKEY='vocal-lyrics';
+try{$('lyr').value=localStorage.getItem(LKEY)||''}catch(e){}
+$('lyr').addEventListener('input',function(){try{localStorage.setItem(LKEY,$('lyr').value)}catch(e){}});
+$('lyrClear').addEventListener('click',function(){$('lyr').value='';try{localStorage.removeItem(LKEY)}catch(e){}});
 function saveSettings(){try{var o={};['vb','vv','rv','off','monv'].forEach(function(id){o[id]=$(id).value});o.mic=$('mic').value;o.mon=$('mon').value;localStorage.setItem(SKEY,JSON.stringify(o))}catch(e){}}
 (function(){try{var o=JSON.parse(localStorage.getItem(SKEY)||'null');if(!o)return;savedSettings=o;['vb','vv','rv','off','monv'].forEach(function(id){if(o[id]!=null){var s=$(id);s.value=o[id];s.dispatchEvent(new Event('input'))}});if(o.mon!=null)$('mon').value=o.mon;}catch(e){}})();
 ['vb','vv','rv','off','monv'].forEach(function(id){$(id).addEventListener('input',saveSettings)});
