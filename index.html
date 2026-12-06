@@ -375,21 +375,51 @@ if(navigator.mediaDevices&&navigator.mediaDevices.addEventListener){
 if(/(iPhone|iPad|iPod)/i.test(navigator.userAgent))$('miciphone').style.display='block';
 
 // 録音
+function attachMic(r,stream){
+  var c=ac(),trk=stream.getAudioTracks()[0];if(trk)setMicNow(trk.label);
+  var src=c.createMediaStreamSource(stream),proc=c.createScriptProcessor(2048,1,1),mute=c.createGain();mute.gain.value=0;
+  r.stream=stream;r.src=src;r.proc=proc;r.mute=mute;r.lastCb=Date.now();
+  proc.onaudioprocess=function(e){
+    var d=e.inputBuffer.getChannelData(0);
+    var t=(e.playbackTime!=null)?e.playbackTime:(r.lastT!=null?r.lastT+r.lastLen/r.sr:c.currentTime);
+    r.lastT=t;r.lastLen=d.length;r.lastCb=Date.now();
+    if(r.firstT===null)r.firstT=t;
+    r.chunks.push({d:new Float32Array(d),t:t});
+    var p=0;for(var i=0;i<d.length;i+=16){var v=Math.abs(d[i]);if(v>p)p=v}
+    $('lv').style.width=Math.min(100,p*140)+'%';
+    if(p>0)r.zeroSince=null;else if(r.zeroSince===null)r.zeroSince=Date.now();
+  };
+  src.connect(proc);proc.connect(mute);mute.connect(c.destination);
+}
+// 録音中にマイクが止まったら、自動でつなぎ直す（最大2回）
+function micWatchdog(r){
+  if(rec!==r)return;
+  var now=Date.now(),deadCb=now-r.lastCb>2500,deadZero=r.zeroSince!==null&&now-r.zeroSince>5000;
+  if(!deadCb&&!deadZero)return;
+  if(r.restarts>=2){say('マイクの音が止まっています。一度止めて、録り直してください。');return}
+  r.restarts++;
+  say('マイクが止まったので、つなぎ直しています…');
+  try{r.proc.onaudioprocess=null;r.src.disconnect();r.proc.disconnect();r.mute.disconnect()}catch(e){}
+  stopTracks(r.stream);
+  r.zeroSince=null;r.lastCb=Date.now();
+  navigator.mediaDevices.getUserMedia(micC()).then(function(stream){
+    if(rec!==r){stopTracks(stream);return}
+    attachMic(r,stream);
+    say('マイクをつなぎ直しました。録音を続けています。');
+  }).catch(function(e){if(rec===r)say('マイクをつなぎ直せませんでした。止めて録り直してください。')});
+}
 function startRec(){
   if(!backing){say('先に伴奏を選んでください');return}
   stopPlay();var c=ac();
   navigator.mediaDevices.getUserMedia(micC()).then(function(stream){
-    var trk=stream.getAudioTracks()[0];if(trk)setMicNow(trk.label);
-    var src=c.createMediaStreamSource(stream),proc=c.createScriptProcessor(2048,1,1),mute=c.createGain();mute.gain.value=0;
-    var chunks=[],first=null;
-    proc.onaudioprocess=function(e){var d=e.inputBuffer.getChannelData(0);if(first===null)first=e.playbackTime||c.currentTime;
-      chunks.push(new Float32Array(d));var p=0;for(var i=0;i<d.length;i+=16){var v=Math.abs(d[i]);if(v>p)p=v}$('lv').style.width=Math.min(100,p*140)+'%'};
-    src.connect(proc);proc.connect(mute);mute.connect(c.destination);
     var bpm=+$('bpm').value||120,beats=+$('count').value,beat=60/bpm,t0=c.currentTime+0.3;
     for(var i=0;i<beats;i++)click(t0+i*beat,i===0);
     var tStart=t0+beats*beat,bs=c.createBufferSource(),g=c.createGain();
     bs.buffer=backing;g.gain.value=+$('vb').value;bs.connect(g);g.connect(c.destination);bs.start(tStart);
-    rec={stream:stream,src:src,proc:proc,mute:mute,chunks:chunks,tStart:tStart,bs:bs,g:g,first:function(){return first},sr:c.sampleRate};
+    rec={stream:null,src:null,proc:null,mute:null,chunks:[],firstT:null,lastT:null,lastLen:0,lastCb:Date.now(),zeroSince:null,restarts:0,tStart:tStart,bs:bs,g:g,sr:c.sampleRate,wd:null};
+    rec.first=function(){return rec.firstT};
+    attachMic(rec,stream);
+    rec.wd=setInterval(function(){micWatchdog(rec)},1000);
     bs.onended=function(){if(rec)stopRec()};
     $('rec').classList.add('on');$('rec').textContent='止める';$('rec').setAttribute('aria-label','録音を止める');
     say(beats?'カウントイン…':'録音中');
@@ -398,16 +428,29 @@ function startRec(){
 }
 function stopRec(){
   var r=rec;if(!r)return;rec=null;
+  if(r.wd)clearInterval(r.wd);
   try{r.bs.onended=null;r.bs.stop()}catch(e){}
-  r.proc.onaudioprocess=null;r.src.disconnect();r.proc.disconnect();r.mute.disconnect();
-  r.stream.getTracks().forEach(function(t){t.stop()});
-  var n=0;r.chunks.forEach(function(c){n+=c.length});var all=new Float32Array(n),p=0;
-  r.chunks.forEach(function(c){all.set(c,p);p+=c.length});
-  var f=r.first();if(f===null){say('録音できませんでした。もう一度お試しください。');resetBtn();return}
+  if(r.proc)r.proc.onaudioprocess=null;
+  if(r.src)try{r.src.disconnect()}catch(e){}
+  if(r.proc)try{r.proc.disconnect()}catch(e){}
+  if(r.mute)try{r.mute.disconnect()}catch(e){}
+  if(r.stream)r.stream.getTracks().forEach(function(t){t.stop()});
+  var f=r.first();
+  if(f===null||!r.chunks.length){say('録音できませんでした。もう一度お試しください。');resetBtn();return}
+  // 時刻つきのかたまりを、絶対位置に並べ直す（途中で切れても、後ろが前にずれない）
+  var last=r.chunks[r.chunks.length-1],total=Math.max(0,Math.round((last.t-f)*r.sr)+last.d.length);
+  var all=new Float32Array(total);
+  r.chunks.forEach(function(ch){
+    var off=Math.round((ch.t-f)*r.sr);if(off<0)off=0;
+    var avail=all.length-off;if(avail<=0)return;
+    all.set(avail<ch.d.length?ch.d.subarray(0,avail):ch.d,off);
+  });
   var base=Math.round((r.tStart-f)*r.sr);
   if(base<0){var z=new Float32Array(-base+all.length);z.set(all,-base);all=z;base=0}
   cnt++;takes.push({name:'テイク'+cnt,id:cnt,data:all,sr:r.sr,base:base});sel=takes.length-1;
-  resetBtn();$('lv').style.width='0';say('録音できました。「聴く」で確認できます。');drawTakes();
+  resetBtn();$('lv').style.width='0';
+  say(r.restarts?'録音できました。途中でマイクをつなぎ直したところがあります。':'録音できました。「聴く」で確認できます。');
+  drawTakes();
 }
 function resetBtn(){$('rec').classList.remove('on');$('rec').textContent='録音';$('rec').setAttribute('aria-label','録音を始める')}
 $('rec').addEventListener('click',function(){rec?stopRec():startRec()});
@@ -547,8 +590,13 @@ function mixdown(t,v){
   cv.buffer=impulse(oc);wg.gain.value=+$('rv').value;vg.connect(cv);cv.connect(wg);wg.connect(oc.destination);
   b.start(0);s.start(0);
   return oc.startRendering().then(function(r){return[r.getChannelData(0),r.getChannelData(1)]})}
+function songSlug(){
+  var s=(bname||'').replace(/\.[^.]+$/,'').replace(/[\\\/:*?"<>|]/g,'_').replace(/\s+/g,'_').slice(0,40);
+  return s;
+}
+function fileNm(vs){var s=songSlug();return (s?s+'-':'')+vs.id}
 function buildFiles(vs,k){
-  var nm=vs.id,files=[],v=vs.data;
+  var nm=fileNm(vs),files=[],v=vs.data;
   if(k!=='mix')files.push({name:'vocal-'+nm+'.wav',data:wavN([v],vs.sr)});
   if(k==='vocal')return Promise.resolve(files);
   return mixdown(vs,v).then(function(ch){files.push({name:'mix-'+nm+'.wav',data:wavN(ch,vs.sr)});return files})}
@@ -557,7 +605,7 @@ $('exp').addEventListener('click',function(){
   if(!vs){$('expnote').textContent='先に録音して、テイクを選んでください。';return}
   if(!dl)return;
   var k=$('kind').value;$('expnote').textContent='書き出し中…';
-  buildFiles(vs,k).then(function(fs){return dl.save({filename:k+'-'+vs.id+'.zip',data:zipN(fs)})}).then(function(){$('expnote').textContent='保存しました。zipを開くとWAVが入っています。'})
+  buildFiles(vs,k).then(function(fs){return dl.save({filename:k+'-'+fileNm(vs)+'.zip',data:zipN(fs)})}).then(function(){$('expnote').textContent='保存しました。zipを開くとWAVが入っています。'})
   .catch(function(e){$('expnote').textContent=(e&&e.code==='declined')?'保存をやめました。':'保存できませんでした。もう一度お試しください。'});
 });
 // テーマ切替（昼／夜／ピンク／ポップ）
