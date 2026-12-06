@@ -129,7 +129,7 @@ li.take button{min-height:40px;padding:6px 12px;font-size:14px}
 <div id="status" role="status" aria-live="polite"></div>
 <div class="meter" aria-hidden="true"><div id="lv"></div></div>
 </div>
-<p class="note">録音は、伴奏が終わると自動で止まります。何回でも録り直せます。</p>
+<p class="note">録音は、伴奏が終わると自動で止まります。何回でも録り直せます。録音中は、画面がスリープしないようにしています。</p>
 </section>
 
 <section class="card">
@@ -374,6 +374,19 @@ if(navigator.mediaDevices&&navigator.mediaDevices.addEventListener){
 }
 if(/(iPhone|iPad|iPod)/i.test(navigator.userAgent))$('miciphone').style.display='block';
 
+// 録音中は画面をスリープさせない（画面が消えるとマイクが止まる端末があるため）
+var wakeLock=null;
+function keepAwake(){
+  if(!navigator.wakeLock||!navigator.wakeLock.request)return;
+  navigator.wakeLock.request('screen').then(function(w){wakeLock=w}).catch(function(){});
+}
+function letSleep(){
+  if(!wakeLock)return;
+  try{var p=wakeLock.release();if(p&&p.catch)p.catch(function(){})}catch(e){}
+  wakeLock=null;
+}
+document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'&&rec)keepAwake()});
+
 // 録音
 function attachMic(r,stream){
   var c=ac(),trk=stream.getAudioTracks()[0];if(trk)setMicNow(trk.label);
@@ -417,9 +430,9 @@ function startRec(){
     var tStart=t0+beats*beat,bs=c.createBufferSource(),g=c.createGain();
     bs.buffer=backing;g.gain.value=+$('vb').value;bs.connect(g);g.connect(c.destination);bs.start(tStart);
     rec={stream:null,src:null,proc:null,mute:null,chunks:[],firstT:null,lastT:null,lastLen:0,lastCb:Date.now(),zeroSince:null,restarts:0,tStart:tStart,bs:bs,g:g,sr:c.sampleRate,wd:null};
-    rec.first=function(){return rec.firstT};
     attachMic(rec,stream);
     rec.wd=setInterval(function(){micWatchdog(rec)},1000);
+    keepAwake();
     bs.onended=function(){if(rec)stopRec()};
     $('rec').classList.add('on');$('rec').textContent='止める';$('rec').setAttribute('aria-label','録音を止める');
     say(beats?'カウントイン…':'録音中');
@@ -429,13 +442,14 @@ function startRec(){
 function stopRec(){
   var r=rec;if(!r)return;rec=null;
   if(r.wd)clearInterval(r.wd);
+  letSleep();
   try{r.bs.onended=null;r.bs.stop()}catch(e){}
   if(r.proc)r.proc.onaudioprocess=null;
   if(r.src)try{r.src.disconnect()}catch(e){}
   if(r.proc)try{r.proc.disconnect()}catch(e){}
   if(r.mute)try{r.mute.disconnect()}catch(e){}
   if(r.stream)r.stream.getTracks().forEach(function(t){t.stop()});
-  var f=r.first();
+  var f=r.firstT;
   if(f===null||!r.chunks.length){say('録音できませんでした。もう一度お試しください。');resetBtn();return}
   // 時刻つきのかたまりを、絶対位置に並べ直す（途中で切れても、後ろが前にずれない）
   var last=r.chunks[r.chunks.length-1],total=Math.max(0,Math.round((last.t-f)*r.sr)+last.d.length);
