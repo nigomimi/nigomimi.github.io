@@ -130,6 +130,10 @@ li.take button{min-height:40px;padding:6px 12px;font-size:14px}
 <div class="meter" aria-hidden="true"><div id="lv"></div></div>
 </div>
 <p class="note">録音は、伴奏が終わると自動で止まります。何回でも録り直せます。録音中は、画面がスリープしないようにしています。</p>
+<label class="f" style="margin-top:10px">自分の声を聞く（返し）
+<select id="mon"><option value="0">聞かない</option><option value="1">聞く</option></select></label>
+<div class="sl"><span>返しの音量</span><input id="monv" type="range" min="0" max="1.5" step="0.01" value="0.8"><output id="monvo">80</output></div>
+<p class="note">「聞く」にすると、歌っている自分の声がイヤホンから聞こえます。スピーカーだとハウリングすることがあるので、イヤホンでどうぞ。</p>
 </section>
 
 <section class="card">
@@ -157,7 +161,7 @@ li.take button{min-height:40px;padding:6px 12px;font-size:14px}
 <p class="note">③ 手動は上のズレ補正スライダーです。再生中に動かすと、その場所からすぐ聞き直せます。</p>
 </div>
 <div class="sl"><span>確認の開始位置</span><input id="seek" type="range" min="0" max="0" step="1" value="0"><output id="seeko">0:00</output></div>
-<p class="note">ズレ補正の確認は、聞きたい場所から始められます。再生中にズレ補正を動かすと、その場所からすぐ聞き直せます。音量・リバーブ・ズレ補正・マイクの選択は、この端末に自動で保存されます。</p>
+<p class="note">ズレ補正の確認は、聞きたい場所から始められます。再生中にズレ補正を動かすと、その場所からすぐ聞き直せます。音量・リバーブ・ズレ補正・マイクの選択・返しの設定は、この端末に自動で保存されます。</p>
 </section>
 
 <section class="card">
@@ -193,14 +197,14 @@ if(window.claude&&claude.use){claude.use('downloads').then(function(d){dl=d;if(!
 function off(){dl={save:function(r){return new Promise(function(res){var u=URL.createObjectURL(r.data),a=document.createElement('a');a.href=u;a.download=r.filename;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},60000);res({status:'saved'})})}}}
 
 // スライダー表示
-[['vb','vbo',100,''],['vv','vvo',100,''],['rv','rvo',100,''],['off','offo',1,'ms']].forEach(function(a){
+[['vb','vbo',100,''],['vv','vvo',100,''],['rv','rvo',100,''],['off','offo',1,'ms'],['monv','monvo',100,'']].forEach(function(a){
   var s=$(a[0]),o=$(a[1]);function u(){o.textContent=Math.round(s.value*a[2])+a[3]}s.addEventListener('input',u);u()});
 
 // 設定の保存（この端末のブラウザにだけ保存される）
 var SKEY='vocal-settings',savedSettings=null;
-function saveSettings(){try{var o={};['vb','vv','rv','off'].forEach(function(id){o[id]=$(id).value});o.mic=$('mic').value;localStorage.setItem(SKEY,JSON.stringify(o))}catch(e){}}
-(function(){try{var o=JSON.parse(localStorage.getItem(SKEY)||'null');if(!o)return;savedSettings=o;['vb','vv','rv','off'].forEach(function(id){if(o[id]!=null){var s=$(id);s.value=o[id];s.dispatchEvent(new Event('input'))}})}catch(e){}})();
-['vb','vv','rv','off'].forEach(function(id){$(id).addEventListener('input',saveSettings)});
+function saveSettings(){try{var o={};['vb','vv','rv','off','monv'].forEach(function(id){o[id]=$(id).value});o.mic=$('mic').value;o.mon=$('mon').value;localStorage.setItem(SKEY,JSON.stringify(o))}catch(e){}}
+(function(){try{var o=JSON.parse(localStorage.getItem(SKEY)||'null');if(!o)return;savedSettings=o;['vb','vv','rv','off','monv'].forEach(function(id){if(o[id]!=null){var s=$(id);s.value=o[id];s.dispatchEvent(new Event('input'))}});if(o.mon!=null)$('mon').value=o.mon;}catch(e){}})();
+['vb','vv','rv','off','monv'].forEach(function(id){$(id).addEventListener('input',saveSettings)});
 $('mic').addEventListener('change',saveSettings);
 
 // 確認の開始位置（再生中なら、その場所から再生し直す）
@@ -403,7 +407,15 @@ function attachMic(r,stream){
     if(p>0)r.zeroSince=null;else if(r.zeroSince===null)r.zeroSince=Date.now();
   };
   src.connect(proc);proc.connect(mute);mute.connect(c.destination);
+  var mg=c.createGain();mg.gain.value=($('mon').value==='1')?(+$('monv').value):0;
+  src.connect(mg);mg.connect(c.destination);r.mon=mg;
 }
+// 返し（自分の声を聞く）のオン・オフと音量を、録音中でもすぐ反映する
+function applyMon(){
+  if(rec&&rec.mon&&ctx)rec.mon.gain.setTargetAtTime(($('mon').value==='1')?(+$('monv').value):0,ctx.currentTime,0.03);
+}
+$('mon').addEventListener('change',function(){applyMon();saveSettings()});
+$('monv').addEventListener('input',applyMon);
 // 録音中にマイクが止まったら、自動でつなぎ直す（最大2回）
 function micWatchdog(r){
   if(rec!==r)return;
@@ -412,7 +424,7 @@ function micWatchdog(r){
   if(r.restarts>=2){say('マイクの音が止まっています。一度止めて、録り直してください。');return}
   r.restarts++;
   say('マイクが止まったので、つなぎ直しています…');
-  try{r.proc.onaudioprocess=null;r.src.disconnect();r.proc.disconnect();r.mute.disconnect()}catch(e){}
+  try{r.proc.onaudioprocess=null;r.src.disconnect();r.proc.disconnect();r.mute.disconnect();if(r.mon)r.mon.disconnect()}catch(e){}
   stopTracks(r.stream);
   r.zeroSince=null;r.lastCb=Date.now();
   navigator.mediaDevices.getUserMedia(micC()).then(function(stream){
@@ -448,6 +460,7 @@ function stopRec(){
   if(r.src)try{r.src.disconnect()}catch(e){}
   if(r.proc)try{r.proc.disconnect()}catch(e){}
   if(r.mute)try{r.mute.disconnect()}catch(e){}
+  if(r.mon)try{r.mon.disconnect()}catch(e){}
   if(r.stream)r.stream.getTracks().forEach(function(t){t.stop()});
   var f=r.firstT;
   if(f===null||!r.chunks.length){say('録音できませんでした。もう一度お試しください。');resetBtn();return}
