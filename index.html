@@ -149,6 +149,8 @@ li.take button{min-height:40px;padding:6px 12px;font-size:14px}
 <div class="sl"><span>リバーブ（試聴のみ）</span><input id="rv" type="range" min="0" max="0.6" step="0.01" value="0.15"><output id="rvo">15</output></div>
 <div class="sl"><span>ズレ補正</span><input id="off" type="range" min="0" max="300" step="5" value="0"><output id="offo">0ms</output></div>
 <p class="note">声が伴奏より遅れて聞こえるときは、ズレ補正を右へ動かします。書き出しにも反映されます。</p>
+<div class="sl"><span>確認の開始位置</span><input id="seek" type="range" min="0" max="0" step="1" value="0"><output id="seeko">0:00</output></div>
+<p class="note">ズレ補正の確認は、聞きたい場所から始められます。再生中にズレ補正を動かすと、その場所からすぐ聞き直せます。音量・リバーブ・ズレ補正・マイクの選択は、この端末に自動で保存されます。</p>
 </section>
 
 <section class="card">
@@ -163,7 +165,7 @@ li.take button{min-height:40px;padding:6px 12px;font-size:14px}
 <script>
 (function(){
 var $=function(i){return document.getElementById(i)};
-var ctx=null,backing=null,bname='',takes=[],sel=-1,rec=null,pl=null,dl=null,cnt=0;
+var ctx=null,backing=null,bname='',takes=[],sel=-1,rec=null,pl=null,dl=null,cnt=0,plFrom=0,plT0=0,offTimer=null;
 function ac(){if(!ctx)ctx=new(window.AudioContext||window.webkitAudioContext)();if(ctx.state==='suspended')ctx.resume();return ctx}
 function say(t){$('status').textContent=t}
 function fmt(s){var m=Math.floor(s/60),x=Math.floor(s%60);return m+':'+(x<10?'0':'')+x}
@@ -175,6 +177,29 @@ function off(){dl={save:function(r){return new Promise(function(res){var u=URL.c
 // スライダー表示
 [['vb','vbo',100,''],['vv','vvo',100,''],['rv','rvo',100,''],['off','offo',1,'ms']].forEach(function(a){
   var s=$(a[0]),o=$(a[1]);function u(){o.textContent=Math.round(s.value*a[2])+a[3]}s.addEventListener('input',u);u()});
+
+// 設定の保存（この端末のブラウザにだけ保存される）
+var SKEY='vocal-settings',savedSettings=null;
+function saveSettings(){try{var o={};['vb','vv','rv','off'].forEach(function(id){o[id]=$(id).value});o.mic=$('mic').value;localStorage.setItem(SKEY,JSON.stringify(o))}catch(e){}}
+(function(){try{var o=JSON.parse(localStorage.getItem(SKEY)||'null');if(!o)return;savedSettings=o;['vb','vv','rv','off'].forEach(function(id){if(o[id]!=null){var s=$(id);s.value=o[id];s.dispatchEvent(new Event('input'))}})}catch(e){}})();
+['vb','vv','rv','off'].forEach(function(id){$(id).addEventListener('input',saveSettings)});
+$('mic').addEventListener('change',saveSettings);
+
+// 確認の開始位置（再生中なら、その場所から再生し直す）
+$('seek').addEventListener('input',function(){$('seeko').textContent=fmt(+$('seek').value);if(pl)playFrom(+$('seek').value)});
+
+// 再生中にズレ補正を動かしたら、その場所からすぐ聞き直す
+$('off').addEventListener('input',function(){
+  if(!pl)return;
+  if(offTimer)clearTimeout(offTimer);
+  offTimer=setTimeout(function(){
+    if(!pl||!ctx)return;
+    var pos=plFrom+(ctx.currentTime-plT0);
+    if(pos<0)pos=0;
+    if(backing&&pos>=backing.duration-0.3)return;
+    playFrom(pos);
+  },180);
+});
 
 // テンポの自動判定（音の立ち上がりの周期から推定）
 function detectBpm(buf){
@@ -212,7 +237,7 @@ $('file').addEventListener('change',function(e){
   var f=e.target.files[0];if(!f)return;
   $('fname').textContent='読み込み中…';
   f.arrayBuffer().then(function(b){return ac().decodeAudioData(b)}).then(function(buf){
-    backing=buf;bname=f.name;bpmMan=false;$('fname').textContent=f.name+'（'+fmt(buf.duration)+'）';autoBpm();
+    backing=buf;bname=f.name;bpmMan=false;$('fname').textContent=f.name+'（'+fmt(buf.duration)+'）';$('seek').max=Math.max(0,Math.floor(buf.duration));$('seek').value=0;$('seeko').textContent='0:00';autoBpm();
   }).catch(function(){backing=null;$('fname').textContent='この形式は読み込めませんでした。WAVかMP3でもう一度お試しください。'});
 });
 
@@ -231,7 +256,7 @@ function micC(){var a=micBase(),id=$('mic').value;if(id)a.deviceId={exact:id};re
 function setMicNow(label){$('micnow').textContent='今のマイク：'+(label||'自動（端末の既定）')}
 function stopTracks(s){if(s)s.getTracks().forEach(function(t){t.stop()})}
 function buildMicList(ds){
-  var sel=$('mic'),cur=sel.value;sel.textContent='';
+  var sel=$('mic'),cur=sel.value;if(!cur&&savedSettings&&savedSettings.mic)cur=savedSettings.mic;sel.textContent='';
   var o=document.createElement('option');o.value='';o.textContent='自動（端末の既定）';sel.appendChild(o);
   var n=0,found=false;
   ds.forEach(function(d){if(d.kind!=='audioinput'||!d.deviceId)return;n++;var p=document.createElement('option');p.value=d.deviceId;p.textContent=d.label||('マイク'+n);if(d.deviceId===cur)found=true;sel.appendChild(p)});
@@ -347,12 +372,17 @@ function impulse(c){if(imp)return imp;var n=Math.floor(c.sampleRate*1.8);imp=c.c
 function play(){
   if(!backing){say('先に伴奏を選んでください');return}
   if(sel<0||!takes[sel]){say('先に録音してください');return}
+  playFrom(+$('seek').value||0);
+}
+function playFrom(from){
+  if(!backing||sel<0||!takes[sel])return;
+  if(backing.duration)from=Math.min(Math.max(0,from),Math.max(0,backing.duration-0.2));
   stopPlay();var c=ac(),t=takes[sel],v=slice(t),vb=c.createBuffer(1,v.length,t.sr);vb.getChannelData(0).set(v);
   var t0=c.currentTime+0.1,b=c.createBufferSource(),bg=c.createGain(),s=c.createBufferSource(),vg=c.createGain(),cv=c.createConvolver(),wg=c.createGain();
   b.buffer=backing;bg.gain.value=+$('vb').value;b.connect(bg);bg.connect(c.destination);
   s.buffer=vb;vg.gain.value=+$('vv').value;s.connect(vg);vg.connect(c.destination);
   cv.buffer=impulse(c);wg.gain.value=+$('rv').value;vg.connect(cv);cv.connect(wg);wg.connect(c.destination);
-  b.start(t0);s.start(t0);pl=[b,s];b.onended=function(){pl=null;say('')};say(t.name+'を再生中');
+  b.start(t0,from);s.start(t0,from);pl=[b,s];plFrom=from;plT0=t0;b.onended=function(){pl=null;say('')};say(t.name+'を再生中'+(from>0?'（'+fmt(from)+'から）':''));
 }
 function stopPlay(){if(pl){pl.forEach(function(n){try{n.onended=null;n.stop()}catch(e){}});pl=null;say('')}}
 $('play').addEventListener('click',play);$('stop').addEventListener('click',function(){if(rec)stopRec();stopPlay()});
