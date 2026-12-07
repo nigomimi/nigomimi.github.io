@@ -89,7 +89,7 @@ html{scroll-behavior:smooth}
 
 <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
 <h1 style="margin:0">ボーカル録音</h1>
-<span style="font-size:11px;opacity:.65;text-align:right;line-height:1.5">バージョン 2026.12.07<br>ステップ整理版</span>
+<span style="font-size:11px;opacity:.65;text-align:right;line-height:1.5">バージョン 2026.12.07<br>波形版</span>
 </div>
 <p class="lead">伴奏を聴きながら歌って、声だけのWAVを書き出します。</p>
 
@@ -179,6 +179,12 @@ html{scroll-behavior:smooth}
 <div class="row" style="margin-bottom:6px">
 <button id="play" class="sub" type="button">伴奏＋選んだテイクを聴く</button>
 <button id="stop" class="sub" type="button">止める</button>
+</div>
+<div id="waveBox" style="margin:12px 0 4px">
+<div style="display:flex;justify-content:space-between;font-size:13px;color:var(--muted)"><span>波形（タップでその場所から再生）</span><span id="waveTime">0:00 / 0:00</span></div>
+<canvas id="waveB" style="width:100%;height:54px;display:block;background:var(--bg);border:1px solid var(--line);border-radius:10px 10px 0 0"></canvas>
+<canvas id="waveV" style="width:100%;height:54px;display:block;background:var(--bg);border:1px solid var(--line);border-top:0;border-radius:0 0 10px 10px"></canvas>
+<div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)"><span>上：伴奏</span><span>下：声（選んだテイク）</span></div>
 </div>
 <div class="sl"><span>伴奏の音量</span><input id="vb" type="range" min="0" max="1" step="0.01" value="0.8"><output id="vbo">80</output></div>
 <div class="sl"><span>声の音量</span><input id="vv" type="range" min="0" max="1.5" step="0.01" value="1"><output id="vvo">100</output></div>
@@ -356,7 +362,7 @@ $('file').addEventListener('change',function(e){
   var f=e.target.files[0];if(!f)return;
   $('fname').textContent='読み込み中…';
   f.arrayBuffer().then(function(b){return ac().decodeAudioData(b)}).then(function(buf){
-    backing=buf;bname=f.name;bpmMan=false;$('fname').textContent=f.name+'（'+fmt(buf.duration)+'）';$('seek').max=Math.max(0,Math.floor(buf.duration));$('seek').value=0;$('seeko').textContent='0:00';autoBpm();
+    backing=buf;bname=f.name;bpmMan=false;$('fname').textContent=f.name+'（'+fmt(buf.duration)+'）';$('seek').max=Math.max(0,Math.floor(buf.duration));$('seek').value=0;$('seeko').textContent='0:00';autoBpm();drawWave();
   }).catch(function(){backing=null;$('fname').textContent='この形式は読み込めませんでした。WAVかMP3でもう一度お試しください。'});
 });
 
@@ -594,6 +600,7 @@ function drawComp(){
     del.addEventListener('click',function(){compSegs=compSegs.filter(function(x){return !(x.at===sg.at&&x.tid===sg.tid)});drawComp()});
     li.appendChild(sp);li.appendChild(del);ul.appendChild(li);
   });
+  drawWave();
   $('compNote').textContent=compSegs.length?('切り替え'+compSegs.length+'件。試聴と書き出しは、いいとこどりで作られます。'):'今は1つのテイクだけです。切り替えを足すと、試聴と書き出しに反映されます。';
 }
 
@@ -614,9 +621,9 @@ function playFrom(from){
   b.buffer=backing;bg.gain.value=+$('vb').value;b.connect(bg);bg.connect(c.destination);
   s.buffer=vb;vg.gain.value=+$('vv').value;s.connect(vg);vg.connect(c.destination);
   cv.buffer=impulse(c);wg.gain.value=+$('rv').value;vg.connect(cv);cv.connect(wg);wg.connect(c.destination);
-  b.start(t0,from);s.start(t0,from);pl=[b,s];plFrom=from;plT0=t0;b.onended=function(){pl=null;say('')};say(vs.name+'を再生中'+(from>0?'（'+fmt(from)+'から）':''));
+  b.start(t0,from);s.start(t0,from);pl=[b,s];plFrom=from;plT0=t0;b.onended=function(){pl=null;drawWave();say('')};say(vs.name+'を再生中'+(from>0?'（'+fmt(from)+'から）':''));drawWave();waveStart();
 }
-function stopPlay(){if(pl){pl.forEach(function(n){try{n.onended=null;n.stop()}catch(e){}});pl=null;say('')}}
+function stopPlay(){if(pl){pl.forEach(function(n){try{n.onended=null;n.stop()}catch(e){}});pl=null;say('');drawWave()}}
 $('play').addEventListener('click',play);$('stop').addEventListener('click',function(){if(rec)stopRec();stopPlay()});
 $('compAdd').addEventListener('click',function(){
   if(!backing){say('先に伴奏を選んでください');return}
@@ -683,6 +690,52 @@ $('exp').addEventListener('click',function(){
   buildFiles(vs,k).then(function(fs){return dl.save({filename:k+'-'+fileNm(vs)+'.zip',data:zipN(fs)})}).then(function(){$('expnote').textContent='保存しました。zipを開くとWAVが入っています。'})
   .catch(function(e){$('expnote').textContent=(e&&e.code==='declined')?'保存をやめました。':'保存できませんでした。もう一度お試しください。'});
 });
+
+// 波形の見える化（上：伴奏／下：声、タップでその場所から再生）
+var waveSig='',wavePB=null,wavePV=null,waveRAF=null,waveTimer=null;
+function wavePos(){if(pl&&ctx)return Math.max(0,Math.min(backing?backing.duration:0,plFrom+(ctx.currentTime-plT0)));return +$('seek').value||0}
+function peaksFromData(d,n){var o=new Float32Array(n),i,j,st,en,v;if(!d||!d.length)return o;for(i=0;i<n;i++){st=Math.floor(i*d.length/n);en=Math.max(st+1,Math.floor((i+1)*d.length/n));v=0;for(j=st;j<en;j++){var a=Math.abs(d[j]);if(a>v)v=a}o[i]=v}return o}
+function peaksFromBuffer(b,n){var o=new Float32Array(n),i,j,k,st,en,v;if(!b)return o;var chs=[],c;for(c=0;c<b.numberOfChannels;c++)chs.push(b.getChannelData(c));var L=b.length;for(i=0;i<n;i++){st=Math.floor(i*L/n);en=Math.max(st+1,Math.floor((i+1)*L/n));v=0;for(k=0;k<chs.length;k++){var d=chs[k];for(j=st;j<en;j++){var a=Math.abs(d[j]);if(a>v)v=a}}o[i]=v}return o}
+function paintWave(cv,pk,color,emptyMsg,pos,dur){
+  if(!cv)return;var dpr=window.devicePixelRatio||1,w=cv.clientWidth||300,h=54;
+  var W=Math.round(w*dpr),H=Math.round(h*dpr);
+  if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}
+  var g=cv.getContext('2d');g.clearRect(0,0,W,H);
+  var cs=getComputedStyle(document.documentElement);
+  if(!pk){g.fillStyle=cs.getPropertyValue('--muted');g.font=Math.round(12*dpr)+'px sans-serif';g.textAlign='center';g.fillText(emptyMsg,W/2,H/2+4*dpr);return}
+  g.strokeStyle=cs.getPropertyValue('--line');g.beginPath();g.moveTo(0,H/2);g.lineTo(W,H/2);g.stroke();
+  g.fillStyle=color;var n=pk.length,i;
+  for(i=0;i<n;i++){var bh=Math.max(dpr,pk[i]*(H-4*dpr));var x=(i+0.5)/n*W;g.fillRect(x-dpr*0.8,(H-bh)/2,dpr*1.6,bh)}
+  if(dur>0){var px=Math.max(0,Math.min(1,pos/dur))*W;g.fillStyle=cs.getPropertyValue('--rec');g.fillRect(px-dpr,0,dpr*2,H)}
+}
+function drawWave(){
+  var cs=getComputedStyle(document.documentElement);
+  var dur=backing?backing.duration:0,pos=wavePos();
+  $('waveTime').textContent=fmt(pos)+' / '+fmt(dur);
+  if(!backing){wavePB=null;wavePV=null;waveSig=''}
+  else{
+    var sig=sel+'|'+takes.length+'|'+compSegs.length+'|'+$('off').value+'|'+backing.length;
+    if(sig!==waveSig){wavePB=peaksFromBuffer(backing,360);var vs=vocalSource();wavePV=vs?peaksFromData(vs.data,360):null;waveSig=sig}
+  }
+  paintWave($('waveB'),wavePB,cs.getPropertyValue('--muted'),'伴奏を選ぶと波形が出ます',pos,dur);
+  paintWave($('waveV'),wavePV,cs.getPropertyValue('--accent'),'録音すると声の波形が出ます',pos,dur);
+}
+function waveTick(){if(!pl){waveRAF=null;drawWave();return}drawWave();waveRAF=requestAnimationFrame(waveTick)}
+function waveStart(){if(!waveRAF)waveRAF=requestAnimationFrame(waveTick)}
+function waveSeek(e){
+  if(!backing)return;var r=e.currentTarget.getBoundingClientRect();if(!r.width)return;
+  var pos=Math.round(Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*backing.duration);
+  $('seek').value=pos;$('seeko').textContent=fmt(pos);
+  if(pl)playFrom(pos);else drawWave();
+}
+$('waveB').addEventListener('click',waveSeek);
+$('waveV').addEventListener('click',waveSeek);
+$('off').addEventListener('input',function(){if(waveTimer)clearTimeout(waveTimer);waveTimer=setTimeout(drawWave,220)});
+$('seek').addEventListener('input',function(){if(!pl)drawWave()});
+document.querySelectorAll('#themes button').forEach(function(b){b.addEventListener('click',function(){setTimeout(drawWave,60)})});
+window.addEventListener('resize',function(){if(waveTimer)clearTimeout(waveTimer);waveTimer=setTimeout(drawWave,200)});
+
+drawWave();
 // テーマ切替（昼／夜／ピンク／ポップ）
 (function(){
   var root=document.documentElement,btns=document.querySelectorAll('#themes button');
