@@ -1,0 +1,1047 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<link rel="icon" href="data:," />
+<title>デュアルトーンジェネレーター</title>
+<style>
+  :root{
+    color-scheme: light dark;
+    --bg:#e7e9f1; --panel:#f7f8fc; --panel2:#eef0f7; --ink:#171a26; --sub:#5a6076;
+    --line:#c9cede; --accent:#2456d6; --accent-ink:#ffffff; --left:#2456d6; --right:#c75b12;
+    --good:#177245; --warn-bg:#fff3d6; --warn-ink:#6b4e00; --warn-line:#e3c878;
+    --shadow:0 10px 28px rgba(23,26,38,.10);
+    --radius:16px;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#0c0f16; --panel:#161b27; --panel2:#1d2434; --ink:#eef1f8; --sub:#a3abc0;
+      --line:#2c3549; --accent:#5b83f0; --accent-ink:#ffffff; --left:#7ea2ff; --right:#ffa25e;
+      --good:#4cc38a; --warn-bg:#33290f; --warn-ink:#ffd97a; --warn-line:#6b5518;
+      --shadow:0 10px 28px rgba(0,0,0,.35);
+    }
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;
+    line-height:1.55;
+    padding-bottom:max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px));
+  }
+  main{max-width:880px;margin:0 auto;padding:14px 14px 40px}
+  h1{font-size:1.35rem;margin:6px 2px 2px;letter-spacing:.01em}
+  .lede{margin:0 2px 12px;color:var(--sub);font-size:.92rem}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px;margin:12px 0}
+  .panel h2{font-size:1rem;margin:0 0 10px}
+  .panel h3{font-size:.92rem;margin:16px 0 8px}
+  .note{color:var(--sub);font-size:.85rem;margin:8px 0 0}
+  .mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+  button{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:12px;min-height:44px;padding:8px 14px;cursor:pointer}
+  button:active{transform:translateY(1px)}
+  button[aria-pressed="true"],button[aria-checked="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
+  input,select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:8px 10px}
+  input[type="number"]{width:100%;font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+  input[type="range"]{width:100%;min-height:44px;padding:0;border:none;background:transparent;accent-color:var(--accent)}
+  label{font-size:.85rem;color:var(--sub);display:block;margin-bottom:4px}
+  :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+
+  .alert{background:var(--warn-bg);color:var(--warn-ink);border:1px solid var(--warn-line);border-radius:var(--radius);padding:12px 14px;font-size:.9rem;margin:12px 0}
+  .alert strong{font-weight:800}
+
+  /* transport */
+  .transport{position:sticky;top:8px;z-index:20}
+  .transport-row{display:flex;align-items:center;gap:14px}
+  #playBtn{
+    flex:0 0 auto;width:68px;height:68px;border-radius:50%;border:none;background:var(--accent);color:#fff;
+    font-size:1.5rem;line-height:1;display:grid;place-items:center;box-shadow:var(--shadow);position:relative;
+  }
+  #playBtn.playing::after{
+    content:"";position:absolute;inset:-6px;border-radius:50%;border:2px solid var(--accent);opacity:.55;
+    animation:pulse 2.4s ease-out infinite;
+  }
+  @keyframes pulse{0%{transform:scale(.94);opacity:.6}70%{transform:scale(1.08);opacity:0}100%{opacity:0}}
+  @media (prefers-reduced-motion: reduce){#playBtn.playing::after{animation:none}}
+  .transport-meta{flex:1 1 auto;min-width:0}
+  .status-line{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline}
+  #statusText{font-weight:800}
+  #statusText.on{color:var(--good)}
+  .time-read{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;color:var(--sub);font-size:.92rem}
+  .master-row{display:flex;align-items:center;gap:10px;margin-top:4px}
+  .master-row label{margin:0;flex:0 0 auto}
+  .master-row input{flex:1 1 auto}
+  .master-val{flex:0 0 3.2em;text-align:right;font-family:ui-monospace,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+  .timer-bar{height:6px;border-radius:3px;background:var(--panel2);border:1px solid var(--line);margin-top:10px;overflow:hidden;display:none}
+  .timer-bar.show{display:block}
+  .timer-bar>i{display:block;height:100%;width:0;background:var(--accent)}
+
+  .segmented{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .segmented button{font-weight:700}
+
+  .preset-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}
+  .preset-btn{text-align:left;padding:10px 12px;min-height:64px}
+  .preset-btn .p-name{display:block;font-size:1.05rem;font-weight:800}
+  .preset-btn .p-desc{display:block;font-size:.78rem;color:var(--sub);margin-top:2px;line-height:1.4}
+  .preset-btn[aria-pressed="true"] .p-desc{color:var(--accent-ink);opacity:.85}
+
+  .summary{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:.88rem;color:var(--sub);margin-top:10px}
+  .summary b{color:var(--ink)}
+  .lcol{color:var(--left);font-weight:800}
+  .rcol{color:var(--right);font-weight:800}
+
+  #spectrum{width:100%;height:auto;display:block;margin-top:6px}
+  #spectrum text{fill:var(--sub);font-size:10px;font-family:ui-monospace,Menlo,Consolas,monospace}
+  #spectrum .axis{stroke:var(--line);stroke-width:1}
+  #spectrum .pair{stroke:var(--sub);stroke-width:1.4;opacity:.55}
+  #spectrum .dotL{fill:var(--left)}
+  #spectrum .dotR{fill:var(--right)}
+  #spectrum .off{opacity:.22}
+
+  .layer{border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 0;background:var(--panel2)}
+  .layer.off{opacity:.62}
+  .layer-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .layer-title{font-weight:800}
+  .layer-lr{font-family:ui-monospace,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;font-size:.9rem}
+  .layer-head .spacer{flex:1}
+  .del-btn{min-height:40px;padding:6px 10px;font-size:.85rem}
+  .switch{min-height:40px;padding:6px 14px;border-radius:999px;font-weight:700;font-size:.88rem}
+  .layer-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+  .gain-row{display:grid;grid-template-columns:auto 1fr 3.4em;align-items:center;gap:10px;margin-top:2px}
+  .gain-row label{margin:0}
+  .gain-val{text-align:right;font-family:ui-monospace,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+  @media (min-width:640px){.layer-grid{grid-template-columns:1fr 1fr 1.4fr}.gain-row{margin-top:22px}}
+  @media (max-width:639px){
+    .layer-head .spacer{display:none}
+    .layer-head .del-btn{margin-left:auto}
+    .layer-lr{order:3;flex-basis:100%}
+  }
+
+  .chip-row{display:flex;flex-wrap:wrap;gap:8px}
+  .chip-row button{min-height:44px;padding:8px 16px;border-radius:999px}
+  .ctl-grid{display:grid;gap:14px}
+  @media (min-width:640px){.ctl-grid{grid-template-columns:1fr 1fr}}
+
+  .custom-grid{display:grid;gap:12px}
+  @media (min-width:640px){.custom-grid{grid-template-columns:1fr 1fr}}
+  .chan{border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--panel2)}
+  .chan h3{margin:0 0 10px;font-size:1rem}
+  .freq-row{display:flex;align-items:center;gap:8px}
+  .freq-row input{flex:1;font-size:1.25rem;font-weight:700;text-align:right}
+  .freq-row span{color:var(--sub)}
+  .chan select{width:100%}
+  .diff-read{text-align:center;font-size:1.05rem;margin:14px 0 2px}
+  .diff-read .big{font-size:1.6rem;font-weight:800;font-family:ui-monospace,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+
+  .export-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .export-row select{min-height:44px}
+  #exportStatus{font-size:.88rem;color:var(--sub);margin-top:8px;min-height:1.4em}
+  progress{width:100%;height:10px;display:none;margin-top:6px;accent-color:var(--accent)}
+  progress.show{display:block}
+
+  ul.safety{margin:6px 0 0;padding-left:1.25em;font-size:.9rem}
+  ul.safety li{margin:5px 0}
+  .hidden{display:none !important}
+  .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+</style>
+</head>
+<body>
+<main>
+  <h1>デュアルトーンジェネレーター</h1>
+  <p class="lede">左右の耳に別々の周波数を出す、多層バイノーラル音源です。各層は「左 = 基準Hz、右 = 基準Hz + 差Hz」で鳴ります。</p>
+
+  <div class="alert" role="note">
+    <strong>ヘッドホン／イヤホン必須。</strong>
+    スピーカー再生、OSのモノラル設定、空間オーディオ、音質補正が入ると左右が混ざり、バイノーラルの条件が成立しません。音量は小さくから上げてください。
+  </div>
+
+  <section class="panel transport" aria-label="再生コントロール">
+    <div class="transport-row">
+      <button id="playBtn" type="button" aria-label="再生する">▶</button>
+      <div class="transport-meta">
+        <div class="status-line">
+          <span id="statusText">停止中</span>
+          <span class="time-read" id="elapsedText">経過 00:00</span>
+          <span class="time-read hidden" id="remainText">残り --:--</span>
+        </div>
+        <div class="master-row">
+          <label for="masterRange">全体音量</label>
+          <input id="masterRange" type="range" min="0" max="100" step="1" value="30" />
+          <span class="master-val" id="masterVal">30%</span>
+        </div>
+      </div>
+    </div>
+    <div class="timer-bar" id="timerBar"><i id="timerFill"></i></div>
+  </section>
+
+  <section class="panel" aria-label="モード">
+    <div class="segmented" role="group" aria-label="モード選択">
+      <button id="modeLayersBtn" type="button" aria-pressed="true">多層プリセット</button>
+      <button id="modeCustomBtn" type="button" aria-pressed="false">カスタム左右</button>
+    </div>
+
+    <div id="layersPanel">
+      <h3>プリセット</h3>
+      <div class="preset-grid" id="presetGrid"></div>
+      <p class="note">数値は実測資料をもとにした音響プリセットとして扱っています。層ごとに基準・差・音量比を変えられます（変えると「カスタム層」になります）。</p>
+
+      <h3>周波数の配置</h3>
+      <svg id="spectrum" viewBox="0 0 640 170" role="img" aria-label="各層の左右周波数の配置図"></svg>
+      <p class="note"><span class="lcol">● 左</span>　<span class="rcol">● 右</span>　横軸は周波数（対数スケール）。差が小さい層は左右の点が重なって見えます。</p>
+
+      <div class="summary" id="layerSummary"></div>
+
+      <h3>層の設定</h3>
+      <div id="layerList"></div>
+      <button id="addLayerBtn" type="button">＋ 層を追加</button>
+      <p class="note">各層の音量は有効層数で割って合算するので、全部の層が重なってもクリップしません。50Hzや100Hzは同じ音量でも小さく聞こえます。聞こえないからと全体音量を上げすぎないでください。</p>
+    </div>
+
+    <div id="customPanel" class="hidden">
+      <h3>左右の周波数を自由に設定</h3>
+      <div class="custom-grid">
+        <div class="chan">
+          <h3><span class="lcol">左チャンネル</span></h3>
+          <label for="customLeftFreq">周波数</label>
+          <div class="freq-row">
+            <input id="customLeftFreq" type="number" min="1" max="20000" step="0.01" value="440" inputmode="decimal" />
+            <span>Hz</span>
+          </div>
+          <input id="customLeftSlider" type="range" min="0" max="1000" step="1" aria-label="左チャンネル周波数スライダー（20Hz〜10kHz）" />
+          <label for="customLeftWave">波形</label>
+          <select id="customLeftWave">
+            <option value="sine" selected>サイン波（推奨）</option>
+            <option value="triangle">三角波</option>
+            <option value="square">矩形波</option>
+            <option value="sawtooth">のこぎり波</option>
+          </select>
+          <div class="gain-row">
+            <label for="customLeftGain">音量比</label>
+            <input id="customLeftGain" type="range" min="0" max="100" step="1" value="70" />
+            <span class="gain-val" id="customLeftGainVal">70%</span>
+          </div>
+        </div>
+        <div class="chan">
+          <h3><span class="rcol">右チャンネル</span></h3>
+          <label for="customRightFreq">周波数</label>
+          <div class="freq-row">
+            <input id="customRightFreq" type="number" min="1" max="20000" step="0.01" value="444" inputmode="decimal" />
+            <span>Hz</span>
+          </div>
+          <input id="customRightSlider" type="range" min="0" max="1000" step="1" aria-label="右チャンネル周波数スライダー（20Hz〜10kHz）" />
+          <label for="customRightWave">波形</label>
+          <select id="customRightWave">
+            <option value="sine" selected>サイン波（推奨）</option>
+            <option value="triangle">三角波</option>
+            <option value="square">矩形波</option>
+            <option value="sawtooth">のこぎり波</option>
+          </select>
+          <div class="gain-row">
+            <label for="customRightGain">音量比</label>
+            <input id="customRightGain" type="range" min="0" max="100" step="1" value="70" />
+            <span class="gain-val" id="customRightGainVal">70%</span>
+          </div>
+        </div>
+      </div>
+      <p class="diff-read">出力の差（右 − 左）<br /><span class="big" id="customDiff">+4.00 Hz</span><br /><span class="note" id="customPeriod">うなりの周期 約0.25秒</span></p>
+      <p class="note">バイノーラルとして使う場合はサイン波が基本です。矩形波・のこぎり波は倍音が多く、同じ音量比でも大きく・鋭く聞こえます。</p>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="再生設定">
+    <h2>再生設定</h2>
+    <div class="ctl-grid">
+      <div>
+        <h3 style="margin-top:0">左右反転</h3>
+        <button id="swapBtn" type="button" aria-pressed="false">左右反転：OFF</button>
+        <p class="note">ONにすると、高い方の周波数が左耳へ行きます。</p>
+      </div>
+      <div>
+        <h3 style="margin-top:0">フェード（開始・停止）</h3>
+        <div class="chip-row" id="fadeChips" role="group" aria-label="フェード時間">
+          <button type="button" data-fade="1" aria-pressed="false">1秒</button>
+          <button type="button" data-fade="3" aria-pressed="true">3秒</button>
+          <button type="button" data-fade="5" aria-pressed="false">5秒</button>
+        </div>
+        <p class="note">クリック音を防ぐため、開始と停止はゆっくり音量が変わります。</p>
+      </div>
+      <div>
+        <h3 style="margin-top:0">タイマー</h3>
+        <div class="chip-row" id="timerChips" role="group" aria-label="タイマー時間">
+          <button type="button" data-timer="0" aria-pressed="true">なし</button>
+          <button type="button" data-timer="5" aria-pressed="false">5分</button>
+          <button type="button" data-timer="10" aria-pressed="false">10分</button>
+          <button type="button" data-timer="15" aria-pressed="false">15分</button>
+          <button type="button" data-timer="30" aria-pressed="false">30分</button>
+          <button type="button" data-timer="45" aria-pressed="false">45分</button>
+          <button type="button" data-timer="60" aria-pressed="false">60分</button>
+        </div>
+        <p class="note">再生中に変えると、その時点から数え直します。終わり際はフェードアウトします。画面ロックやアプリ切り替えで止まることがあります。長時間・就寝用は下のWAV書き出しが確実です。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="書き出し">
+    <h2>書き出し・設定の保存</h2>
+    <div class="export-row">
+      <label for="wavMinutes" style="margin:0">WAVの長さ</label>
+      <select id="wavMinutes">
+        <option value="1">1分（約10MB）</option>
+        <option value="3">3分（約32MB）</option>
+        <option value="5" selected>5分（約53MB）</option>
+        <option value="10">10分（約106MB）</option>
+      </select>
+      <button id="wavBtn" type="button">WAVを書き出す</button>
+    </div>
+    <progress id="exportProgress" max="100" value="0"></progress>
+    <div class="export-row" style="margin-top:12px">
+      <button id="jsonSaveBtn" type="button">設定JSONを保存</button>
+      <button id="jsonLoadBtn" type="button">設定JSONを読み込む</button>
+      <input id="jsonFile" type="file" accept="application/json,.json" class="sr-only" aria-label="設定JSONファイル" />
+    </div>
+    <p id="exportStatus" aria-live="polite"></p>
+    <p class="note">WAVは現在の設定（層・左右反転・音量比）をステレオで書き出します。音量はクリップしない範囲に正規化され、全体音量スライダーは反映されません。再生側で小さめから調整してください。</p>
+  </section>
+
+  <section class="panel" aria-label="安全と注意">
+    <h2>安全と注意</h2>
+    <ul class="safety">
+      <li>音量は小さくから。低域が聞こえにくくても、全体音量を上げすぎないでください。</li>
+      <li>てんかんなど発作の既往がある方、運転中、機械の操作中は使わないでください。</li>
+      <li>気分が悪くなったり、耳に違和感が出たら、すぐに止めてください。</li>
+      <li>iPhoneではマナースイッチ（消音）で鳴らないことがあります。鳴らないときは消音解除と音量を確認してください。</li>
+      <li>Bluetoothイヤホンは遅延や音声経路の変化が起きることがあります。基準の確認は有線イヤホンが確実です。</li>
+      <li>この音源は、特定の意識状態や健康への効果を保証するものではありません。医療行為・診断・治療でもありません。</li>
+    </ul>
+  </section>
+</main>
+
+<script>
+(function(){
+  "use strict";
+
+  /* ---------- data ---------- */
+  var PRESETS = [
+    { id:"10", name:"プリセット10", desc:"低域5層・差0.25〜4Hz",
+      layers:[{base:50,diff:0.25,gain:90},{base:100,diff:1.5,gain:75},{base:200,diff:4,gain:60},{base:250,diff:4,gain:60},{base:300,diff:4,gain:60}] },
+    { id:"12", name:"プリセット12", desc:"10の5層＋400/500/600Hz・差10Hz",
+      layers:[{base:50,diff:0.25,gain:90},{base:100,diff:1.5,gain:75},{base:200,diff:4,gain:60},{base:250,diff:4,gain:60},{base:300,diff:4,gain:60},{base:400,diff:10,gain:50},{base:500,diff:10,gain:45},{base:600,diff:10,gain:40}] },
+    { id:"15", name:"プリセット15", desc:"500/630/750Hz・差7.2Hz",
+      layers:[{base:500,diff:7.2,gain:60},{base:630,diff:7.2,gain:55},{base:750,diff:7.2,gain:50}] },
+    { id:"21", name:"プリセット21", desc:"土台5層＋600/755/900Hz・差16Hz",
+      layers:[{base:50,diff:0.25,gain:90},{base:100,diff:1.5,gain:75},{base:200,diff:4,gain:60},{base:250,diff:4,gain:60},{base:300,diff:4,gain:60},{base:600,diff:16,gain:45},{base:755,diff:16,gain:40},{base:900,diff:16,gain:35}] },
+    { id:"27", name:"プリセット27", desc:"504/600/755/900Hz・差4Hz",
+      layers:[{base:504,diff:4,gain:60},{base:600,diff:4,gain:55},{base:755,diff:4,gain:50},{base:900,diff:4,gain:45}] }
+  ];
+  var MAX_LAYERS = 12;
+
+  var state = {
+    mode:"layers",
+    presetId:"10",
+    layers:cloneLayers(PRESETS[0].layers),
+    custom:{
+      left:{freq:440,gain:70,wave:"sine"},
+      right:{freq:444,gain:70,wave:"sine"}
+    },
+    swapped:false,
+    master:30,
+    fadeSec:3,
+    timerMin:0
+  };
+
+  function cloneLayers(arr){
+    return arr.map(function(l){ return {base:l.base, diff:l.diff, gain:l.gain, on:l.on!==false}; });
+  }
+  function clamp(v,lo,hi){ return Math.min(hi, Math.max(lo, v)); }
+  function fmt(v,d){ return Number(v).toFixed(d==null?2:d); }
+  function $(id){ return document.getElementById(id); }
+
+  /* ---------- derived values ---------- */
+  function activeLayers(){ return state.layers.filter(function(l){ return l.on; }); }
+  function layerFreqs(layer){
+    var a = layer.base, b = layer.base + layer.diff;
+    return state.swapped ? [b,a] : [a,b];
+  }
+  function layerEffGain(layer){
+    var n = Math.max(1, activeLayers().length);
+    return layer.on ? (clamp(layer.gain,0,100)/100) * (0.9/n) : 0;
+  }
+  function customFreqs(){
+    var a = state.custom.left.freq, b = state.custom.right.freq;
+    return state.swapped ? [b,a] : [a,b];
+  }
+
+  /* ---------- audio engine ----------
+     Left oscillators -> merger input 0, right -> input 1 (explicit separation).
+     No compressor. Per-layer gain <= 0.9/N so the sum cannot clip. */
+  var ctx = null, masterGain = null, session = null;
+  var playing = false, playStartedAt = 0, deadline = 0, timerFadeStarted = false, tickTimer = null;
+
+  function ensureAudio(){
+    if(!ctx){
+      var AC = window.AudioContext || window.webkitAudioContext;
+      ctx = new AC();
+      masterGain = ctx.createGain();
+      masterGain.gain.value = (state.master/100) * 0.9;
+      masterGain.connect(ctx.destination);
+    }
+    return ctx;
+  }
+
+  function buildSession(fadeSec){
+    ensureAudio();
+    var fadeGain = ctx.createGain();
+    fadeGain.gain.value = 0;
+    var merger = ctx.createChannelMerger(2);
+    merger.connect(fadeGain);
+    fadeGain.connect(masterGain);
+
+    var nodes = [];
+    var t = ctx.currentTime + 0.06;
+
+    function addPair(freqL, freqR, gainL, gainR, waveL, waveR){
+      var oscL = ctx.createOscillator(), oscR = ctx.createOscillator();
+      oscL.type = waveL; oscR.type = waveR;
+      oscL.frequency.value = freqL; oscR.frequency.value = freqR;
+      var gL = ctx.createGain(), gR = ctx.createGain();
+      gL.gain.value = gainL; gR.gain.value = gainR;
+      oscL.connect(gL); gL.connect(merger, 0, 0);
+      oscR.connect(gR); gR.connect(merger, 0, 1);
+      oscL.start(t); oscR.start(t);
+      nodes.push({oscL:oscL, oscR:oscR, gainL:gL, gainR:gR});
+    }
+
+    if(state.mode === "layers"){
+      state.layers.forEach(function(layer){
+        var f = layerFreqs(layer), g = layerEffGain(layer);
+        addPair(f[0], f[1], g, g, "sine", "sine");
+      });
+    } else {
+      var f = customFreqs();
+      var gl = state.swapped ? state.custom.right : state.custom.left;
+      var gr = state.swapped ? state.custom.left : state.custom.right;
+      addPair(f[0], f[1],
+        (clamp(gl.gain,0,100)/100)*0.9,
+        (clamp(gr.gain,0,100)/100)*0.9,
+        gl.wave, gr.wave);
+    }
+
+    fadeGain.gain.setValueAtTime(0, t);
+    fadeGain.gain.linearRampToValueAtTime(1, t + Math.max(0.05, fadeSec));
+    return { fadeGain:fadeGain, merger:merger, nodes:nodes, mode:state.mode };
+  }
+
+  function stopSessionObject(sess, fadeSec){
+    if(!sess || !ctx) return;
+    var now = ctx.currentTime;
+    var fade = Math.max(0.03, fadeSec);
+    try{
+      sess.fadeGain.gain.cancelScheduledValues(now);
+      sess.fadeGain.gain.setValueAtTime(sess.fadeGain.gain.value, now);
+      sess.fadeGain.gain.linearRampToValueAtTime(0, now + fade);
+    }catch(e){}
+    sess.nodes.forEach(function(n){
+      try{ n.oscL.stop(now + fade + 0.05); }catch(e){}
+      try{ n.oscR.stop(now + fade + 0.05); }catch(e){}
+    });
+    setTimeout(function(){
+      sess.nodes.forEach(function(n){
+        try{ n.oscL.disconnect(); n.oscR.disconnect(); n.gainL.disconnect(); n.gainR.disconnect(); }catch(e){}
+      });
+      try{ sess.merger.disconnect(); sess.fadeGain.disconnect(); }catch(e){}
+    }, (fade + 0.3) * 1000);
+  }
+
+  function updateLiveParams(){
+    if(!playing || !session || !ctx) return;
+    var now = ctx.currentTime, tc = 0.08;
+    if(session.mode === "layers" && state.mode === "layers" && session.nodes.length === state.layers.length){
+      state.layers.forEach(function(layer, i){
+        var f = layerFreqs(layer), g = layerEffGain(layer), n = session.nodes[i];
+        n.oscL.frequency.setTargetAtTime(f[0], now, tc);
+        n.oscR.frequency.setTargetAtTime(f[1], now, tc);
+        n.gainL.gain.setTargetAtTime(g, now, tc);
+        n.gainR.gain.setTargetAtTime(g, now, tc);
+      });
+    } else if(session.mode === "custom" && state.mode === "custom" && session.nodes.length === 1){
+      var f = customFreqs();
+      var gl = state.swapped ? state.custom.right : state.custom.left;
+      var gr = state.swapped ? state.custom.left : state.custom.right;
+      var n = session.nodes[0];
+      n.oscL.frequency.setTargetAtTime(f[0], now, tc);
+      n.oscR.frequency.setTargetAtTime(f[1], now, tc);
+      n.oscL.type = gl.wave; n.oscR.type = gr.wave;
+      n.gainL.gain.setTargetAtTime((clamp(gl.gain,0,100)/100)*0.9, now, tc);
+      n.gainR.gain.setTargetAtTime((clamp(gr.gain,0,100)/100)*0.9, now, tc);
+    }
+  }
+
+  function restartIfPlaying(){
+    if(!playing) return;
+    var old = session;
+    session = buildSession(0.4);
+    stopSessionObject(old, 0.4);
+    timerFadeStarted = false;
+  }
+
+  function setPlayingUI(){
+    var btn = $("playBtn"), st = $("statusText");
+    btn.textContent = playing ? "■" : "▶";
+    btn.setAttribute("aria-label", playing ? "停止する" : "再生する");
+    btn.classList.toggle("playing", playing);
+    st.textContent = playing ? "再生中" : "停止中";
+    st.classList.toggle("on", playing);
+    $("timerBar").classList.toggle("show", playing && state.timerMin > 0);
+    $("remainText").classList.toggle("hidden", !(playing && state.timerMin > 0));
+  }
+
+  function mmss(ms){
+    var s = Math.max(0, Math.round(ms/1000));
+    var m = Math.floor(s/60), r = s%60;
+    return (m<10?"0":"")+m+":"+(r<10?"0":"")+r;
+  }
+
+  function tick(){
+    if(!playing) return;
+    var now = performance.now();
+    $("elapsedText").textContent = "経過 " + mmss(now - playStartedAt);
+    if(state.timerMin > 0 && deadline > 0){
+      var remain = deadline - now;
+      $("remainText").textContent = "残り " + mmss(remain);
+      var total = state.timerMin * 60000;
+      $("timerFill").style.width = clamp(100 - (remain/total)*100, 0, 100) + "%";
+      if(remain <= state.fadeSec*1000 && remain > 0 && !timerFadeStarted && session && ctx){
+        timerFadeStarted = true;
+        var t = ctx.currentTime;
+        try{
+          session.fadeGain.gain.cancelScheduledValues(t);
+          session.fadeGain.gain.setValueAtTime(session.fadeGain.gain.value, t);
+          session.fadeGain.gain.linearRampToValueAtTime(0, t + remain/1000);
+        }catch(e){}
+      }
+      if(remain <= 0){ stopPlayback(0.05); }
+    }
+  }
+
+  function startPlayback(){
+    ensureAudio();
+    var p = ctx.resume();
+    if(p && p.catch) p.catch(function(){});
+    session = buildSession(state.fadeSec);
+    playing = true;
+    playStartedAt = performance.now();
+    deadline = state.timerMin > 0 ? playStartedAt + state.timerMin*60000 : 0;
+    timerFadeStarted = false;
+    setPlayingUI();
+    tick();
+    if(tickTimer) clearInterval(tickTimer);
+    tickTimer = setInterval(tick, 250);
+  }
+
+  function stopPlayback(fadeSec){
+    var old = session;
+    session = null;
+    playing = false;
+    deadline = 0;
+    timerFadeStarted = false;
+    if(tickTimer){ clearInterval(tickTimer); tickTimer = null; }
+    stopSessionObject(old, fadeSec == null ? state.fadeSec : fadeSec);
+    $("elapsedText").textContent = "経過 00:00";
+    setPlayingUI();
+  }
+
+  $("playBtn").addEventListener("click", function(){
+    if(playing) stopPlayback();
+    else startPlayback();
+  });
+
+  document.addEventListener("visibilitychange", function(){
+    if(!document.hidden && playing && ctx && ctx.state === "suspended"){
+      var p = ctx.resume(); if(p && p.catch) p.catch(function(){});
+    }
+  });
+
+  /* ---------- rendering: presets / layers / spectrum ---------- */
+  function markCustomLayers(){
+    if(state.presetId !== "custom"){
+      state.presetId = "custom";
+      renderPresets();
+    }
+  }
+
+  function renderPresets(){
+    var grid = $("presetGrid");
+    grid.innerHTML = "";
+    PRESETS.forEach(function(p){
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "preset-btn";
+      b.setAttribute("aria-pressed", state.presetId === p.id ? "true" : "false");
+      b.innerHTML = '<span class="p-name"></span><span class="p-desc"></span>';
+      b.querySelector(".p-name").textContent = p.name;
+      b.querySelector(".p-desc").textContent = p.desc + "（" + p.layers.length + "層）";
+      b.addEventListener("click", function(){
+        state.presetId = p.id;
+        state.layers = cloneLayers(p.layers);
+        renderPresets(); renderLayers(); renderSummary(); renderSpectrum();
+        restartIfPlaying();
+      });
+      grid.appendChild(b);
+    });
+    if(state.presetId === "custom"){
+      var c = document.createElement("button");
+      c.type = "button";
+      c.className = "preset-btn";
+      c.setAttribute("aria-pressed", "true");
+      c.innerHTML = '<span class="p-name">カスタム層</span><span class="p-desc">編集中の設定</span>';
+      grid.appendChild(c);
+    }
+  }
+
+  function renderLayers(){
+    var list = $("layerList");
+    list.innerHTML = "";
+    state.layers.forEach(function(layer, i){
+      var f = layerFreqs(layer);
+      var div = document.createElement("div");
+      div.className = "layer" + (layer.on ? "" : " off");
+      div.innerHTML =
+        '<div class="layer-head">' +
+          '<button type="button" class="switch" role="switch" aria-checked="' + (layer.on?"true":"false") + '" aria-label="層' + (i+1) + 'のON/OFF">' + (layer.on?"ON":"OFF") + '</button>' +
+          '<span class="layer-title">層' + (i+1) + '</span>' +
+          '<span class="layer-lr"><span class="lcol">左 ' + fmt(f[0]) + '</span> → <span class="rcol">右 ' + fmt(f[1]) + '</span> Hz</span>' +
+          '<span class="spacer"></span>' +
+          '<button type="button" class="del-btn" aria-label="層' + (i+1) + 'を削除">削除</button>' +
+        '</div>' +
+        '<div class="layer-grid">' +
+          '<div><label>基準Hz（左の基準）<input type="number" class="base-in" min="1" max="20000" step="0.01" inputmode="decimal" value="' + layer.base + '"></label></div>' +
+          '<div><label>差Hz（右 − 左）<input type="number" class="diff-in" min="-100" max="100" step="0.01" inputmode="decimal" value="' + layer.diff + '"></label></div>' +
+          '<div class="gain-row"><label>音量比</label><input type="range" class="gain-in" min="0" max="100" step="1" value="' + layer.gain + '" aria-label="層' + (i+1) + 'の音量比"><span class="gain-val">' + layer.gain + '%</span></div>' +
+        '</div>';
+
+      var lrText = div.querySelector(".layer-lr");
+      function refreshLR(){
+        var ff = layerFreqs(layer);
+        lrText.innerHTML = '<span class="lcol">左 ' + fmt(ff[0]) + '</span> → <span class="rcol">右 ' + fmt(ff[1]) + '</span> Hz';
+      }
+
+      div.querySelector(".switch").addEventListener("click", function(){
+        layer.on = !layer.on;
+        markCustomLayers();
+        renderLayers(); renderSummary(); renderSpectrum();
+        updateLiveParams();
+      });
+      div.querySelector(".del-btn").addEventListener("click", function(){
+        if(state.layers.length <= 1){ setExportStatus("層は最低1つ必要です。"); return; }
+        state.layers.splice(i, 1);
+        markCustomLayers();
+        renderLayers(); renderSummary(); renderSpectrum();
+        restartIfPlaying();
+      });
+      var baseIn = div.querySelector(".base-in"), diffIn = div.querySelector(".diff-in");
+      baseIn.addEventListener("input", function(){
+        var v = parseFloat(baseIn.value);
+        if(isFinite(v) && v > 0){ layer.base = clamp(v, 1, 20000); markCustomLayers(); refreshLR(); renderSummary(); renderSpectrum(); updateLiveParams(); }
+      });
+      baseIn.addEventListener("change", function(){ baseIn.value = layer.base; });
+      diffIn.addEventListener("input", function(){
+        var v = parseFloat(diffIn.value);
+        if(isFinite(v)){ layer.diff = clamp(v, -100, 100); markCustomLayers(); refreshLR(); renderSummary(); renderSpectrum(); updateLiveParams(); }
+      });
+      diffIn.addEventListener("change", function(){ diffIn.value = layer.diff; });
+      var gainIn = div.querySelector(".gain-in"), gainVal = div.querySelector(".gain-val");
+      gainIn.addEventListener("input", function(){
+        layer.gain = parseInt(gainIn.value, 10);
+        gainVal.textContent = layer.gain + "%";
+        markCustomLayers(); renderSummary(); renderSpectrum(); updateLiveParams();
+      });
+
+      list.appendChild(div);
+    });
+    $("addLayerBtn").disabled = state.layers.length >= MAX_LAYERS;
+  }
+
+  function renderSummary(){
+    var act = activeLayers();
+    var diffs = act.map(function(l){ return Math.abs(l.diff); });
+    var diffText = act.length === 0 ? "—" :
+      (Math.min.apply(null, diffs) === Math.max.apply(null, diffs)
+        ? fmt(diffs[0]) + " Hz"
+        : fmt(Math.min.apply(null, diffs)) + "〜" + fmt(Math.max.apply(null, diffs)) + " Hz");
+    var peak = act.reduce(function(s,l){ return s + layerEffGain(l); }, 0);
+    $("layerSummary").innerHTML =
+      "<span>有効な層 <b>" + act.length + " / " + state.layers.length + "</b></span>" +
+      "<span>差の範囲 <b>" + diffText + "</b></span>" +
+      "<span>合算の上限（全体音量の前） <b>" + Math.round(peak*100) + "%</b></span>" +
+      (act.length === 0 ? '<span><b>全ての層がOFFです。再生しても無音です。</b></span>' : "");
+  }
+
+  function renderSpectrum(){
+    var svg = $("spectrum");
+    var W = 640, padL = 44, padR = 16, top = 14;
+    var rows = state.mode === "layers" ? state.layers.length : 1;
+    var rowH = 24, H = top + rows*rowH + 26;
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+    var lo = Math.log(30), hi = Math.log(1200);
+    function x(freq){
+      var v = clamp(Math.log(Math.max(1, freq)), lo, hi);
+      return padL + (v - lo) / (hi - lo) * (W - padL - padR);
+    }
+    var s = "";
+    [50,100,200,400,800].forEach(function(f){
+      var xx = x(f).toFixed(1);
+      s += '<line class="axis" x1="' + xx + '" y1="' + top + '" x2="' + xx + '" y2="' + (H-22) + '"/>' +
+           '<text x="' + xx + '" y="' + (H-8) + '" text-anchor="middle">' + f + '</text>';
+    });
+    function pairRow(freqL, freqR, gain, on, idx, label){
+      var y = top + idx*rowH + rowH/2;
+      var r = 4 + (clamp(gain,0,100)/100)*5;
+      var cls = on ? "" : ' class="off"';
+      return '<g' + cls + '>' +
+        '<text x="4" y="' + (y+3) + '">' + label + '</text>' +
+        '<line class="pair" x1="' + x(freqL).toFixed(1) + '" y1="' + y + '" x2="' + x(freqR).toFixed(1) + '" y2="' + y + '"/>' +
+        '<circle class="dotL" cx="' + x(freqL).toFixed(1) + '" cy="' + y + '" r="' + r.toFixed(1) + '"/>' +
+        '<circle class="dotR" cx="' + x(freqR).toFixed(1) + '" cy="' + y + '" r="' + r.toFixed(1) + '"/>' +
+      '</g>';
+    }
+    if(state.mode === "layers"){
+      state.layers.forEach(function(layer, i){
+        var f = layerFreqs(layer);
+        s += pairRow(f[0], f[1], layer.gain, layer.on, i, "層" + (i+1));
+      });
+    } else {
+      var f = customFreqs();
+      s += pairRow(f[0], f[1], Math.max(state.custom.left.gain, state.custom.right.gain), true, 0, "左右");
+    }
+    svg.innerHTML = s;
+  }
+
+  $("addLayerBtn").addEventListener("click", function(){
+    if(state.layers.length >= MAX_LAYERS) return;
+    state.layers.push({base:200, diff:4, gain:50, on:true});
+    markCustomLayers();
+    renderLayers(); renderSummary(); renderSpectrum();
+    restartIfPlaying();
+  });
+
+  /* ---------- mode / custom ---------- */
+  function setMode(mode){
+    if(state.mode === mode) return;
+    state.mode = mode;
+    $("modeLayersBtn").setAttribute("aria-pressed", mode === "layers" ? "true" : "false");
+    $("modeCustomBtn").setAttribute("aria-pressed", mode === "custom" ? "true" : "false");
+    $("layersPanel").classList.toggle("hidden", mode !== "layers");
+    $("customPanel").classList.toggle("hidden", mode !== "custom");
+    renderSpectrum();
+    restartIfPlaying();
+  }
+  $("modeLayersBtn").addEventListener("click", function(){ setMode("layers"); });
+  $("modeCustomBtn").addEventListener("click", function(){ setMode("custom"); });
+
+  var LOG_LO = Math.log(20), LOG_HI = Math.log(10000);
+  function freqToSlider(f){ return Math.round((Math.log(clamp(f,20,10000)) - LOG_LO) / (LOG_HI - LOG_LO) * 1000); }
+  function sliderToFreq(v){ return Math.exp(LOG_LO + (v/1000) * (LOG_HI - LOG_LO)); }
+
+  function renderCustomDiff(){
+    var f = customFreqs();
+    var d = f[1] - f[0];
+    $("customDiff").textContent = (d >= 0 ? "+" : "") + fmt(d) + " Hz";
+    $("customPeriod").textContent = Math.abs(d) < 0.005
+      ? "差が0のため、うなりは生じません"
+      : "うなりの周期 約" + fmt(1/Math.abs(d)) + "秒";
+    renderSpectrum();
+  }
+
+  function bindCustom(side){
+    var cap = side === "left" ? "Left" : "Right";
+    var freqIn = $("custom" + cap + "Freq"), slider = $("custom" + cap + "Slider");
+    var waveSel = $("custom" + cap + "Wave"), gainIn = $("custom" + cap + "Gain"), gainVal = $("custom" + cap + "GainVal");
+    slider.value = freqToSlider(state.custom[side].freq);
+    freqIn.addEventListener("input", function(){
+      var v = parseFloat(freqIn.value);
+      if(isFinite(v) && v > 0){
+        state.custom[side].freq = clamp(v, 1, 20000);
+        slider.value = freqToSlider(state.custom[side].freq);
+        renderCustomDiff(); updateLiveParams();
+      }
+    });
+    freqIn.addEventListener("change", function(){ freqIn.value = Math.round(state.custom[side].freq*100)/100; });
+    slider.addEventListener("input", function(){
+      state.custom[side].freq = Math.round(sliderToFreq(parseInt(slider.value,10))*100)/100;
+      freqIn.value = state.custom[side].freq;
+      renderCustomDiff(); updateLiveParams();
+    });
+    waveSel.addEventListener("change", function(){
+      state.custom[side].wave = waveSel.value;
+      updateLiveParams();
+    });
+    gainIn.addEventListener("input", function(){
+      state.custom[side].gain = parseInt(gainIn.value, 10);
+      gainVal.textContent = state.custom[side].gain + "%";
+      updateLiveParams();
+    });
+  }
+  bindCustom("left"); bindCustom("right");
+
+  function syncCustomUI(){
+    ["left","right"].forEach(function(side){
+      var cap = side === "left" ? "Left" : "Right";
+      $("custom" + cap + "Freq").value = state.custom[side].freq;
+      $("custom" + cap + "Slider").value = freqToSlider(state.custom[side].freq);
+      $("custom" + cap + "Wave").value = state.custom[side].wave;
+      $("custom" + cap + "Gain").value = state.custom[side].gain;
+      $("custom" + cap + "GainVal").textContent = state.custom[side].gain + "%";
+    });
+    renderCustomDiff();
+  }
+
+  /* ---------- master / swap / fade / timer ---------- */
+  $("masterRange").addEventListener("input", function(){
+    state.master = parseInt(this.value, 10);
+    $("masterVal").textContent = state.master + "%";
+    if(ctx && masterGain){
+      masterGain.gain.setTargetAtTime((state.master/100)*0.9, ctx.currentTime, 0.05);
+    }
+  });
+
+  $("swapBtn").addEventListener("click", function(){
+    state.swapped = !state.swapped;
+    this.setAttribute("aria-pressed", state.swapped ? "true" : "false");
+    this.textContent = "左右反転：" + (state.swapped ? "ON" : "OFF");
+    renderLayers(); renderSpectrum(); renderCustomDiff();
+    updateLiveParams();
+  });
+
+  $("fadeChips").addEventListener("click", function(e){
+    var b = e.target.closest("button[data-fade]");
+    if(!b) return;
+    state.fadeSec = parseFloat(b.getAttribute("data-fade"));
+    this.querySelectorAll("button").forEach(function(x){
+      x.setAttribute("aria-pressed", x === b ? "true" : "false");
+    });
+  });
+
+  $("timerChips").addEventListener("click", function(e){
+    var b = e.target.closest("button[data-timer]");
+    if(!b) return;
+    state.timerMin = parseFloat(b.getAttribute("data-timer"));
+    this.querySelectorAll("button").forEach(function(x){
+      x.setAttribute("aria-pressed", x === b ? "true" : "false");
+    });
+    if(playing){
+      deadline = state.timerMin > 0 ? performance.now() + state.timerMin*60000 : 0;
+      timerFadeStarted = false;
+      if(session && ctx){
+        var t = ctx.currentTime;
+        try{
+          session.fadeGain.gain.cancelScheduledValues(t);
+          session.fadeGain.gain.setTargetAtTime(1, t, 0.15);
+        }catch(err){}
+      }
+      setPlayingUI(); tick();
+    }
+  });
+
+  /* ---------- export: WAV / JSON ---------- */
+  function setExportStatus(msg){ $("exportStatus").textContent = msg; }
+
+  function downloadBlob(blob, filename){
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url; a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
+  }
+
+  function wavHeader(sampleRate, totalSamples){
+    var dataBytes = totalSamples * 2 * 2;
+    var buf = new ArrayBuffer(44);
+    var v = new DataView(buf);
+    function wstr(off, s){ for(var i=0;i<s.length;i++) v.setUint8(off+i, s.charCodeAt(i)); }
+    wstr(0, "RIFF"); v.setUint32(4, 36 + dataBytes, true); wstr(8, "WAVE");
+    wstr(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+    v.setUint16(22, 2, true); v.setUint32(24, sampleRate, true);
+    v.setUint32(28, sampleRate * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true);
+    wstr(36, "data"); v.setUint32(40, dataBytes, true);
+    return buf;
+  }
+
+  function waveValue(wave, phaseFrac){
+    if(wave === "square") return phaseFrac < 0.5 ? 1 : -1;
+    if(wave === "sawtooth") return 2*phaseFrac - 1;
+    if(wave === "triangle") return phaseFrac < 0.5 ? (4*phaseFrac - 1) : (3 - 4*phaseFrac);
+    return Math.sin(2*Math.PI*phaseFrac);
+  }
+
+  var exporting = false;
+  $("wavBtn").addEventListener("click", function(){
+    if(exporting) return;
+    var minutes = parseFloat($("wavMinutes").value);
+
+    // oscillator specs per channel: {freq, gain, wave}
+    var specsL = [], specsR = [];
+    if(state.mode === "layers"){
+      if(activeLayers().length === 0){ setExportStatus("有効な層がありません。層をONにしてから書き出してください。"); return; }
+      state.layers.forEach(function(layer){
+        if(!layer.on) return;
+        var f = layerFreqs(layer), g = layerEffGain(layer) * 0.98;
+        specsL.push({freq:f[0], gain:g, wave:"sine"});
+        specsR.push({freq:f[1], gain:g, wave:"sine"});
+      });
+    } else {
+      var f = customFreqs();
+      var cl = state.swapped ? state.custom.right : state.custom.left;
+      var cr = state.swapped ? state.custom.left : state.custom.right;
+      specsL.push({freq:f[0], gain:(clamp(cl.gain,0,100)/100)*0.9*0.98, wave:cl.wave});
+      specsR.push({freq:f[1], gain:(clamp(cr.gain,0,100)/100)*0.9*0.98, wave:cr.wave});
+    }
+
+    exporting = true;
+    $("wavBtn").disabled = true;
+    var progress = $("exportProgress");
+    progress.classList.add("show"); progress.value = 0;
+    setExportStatus("WAVを生成しています…");
+
+    var sr = 44100;
+    var totalSamples = Math.round(minutes * 60 * sr);
+    var fadeSamples = Math.min(Math.round(state.fadeSec * sr), Math.floor(totalSamples/4));
+    var parts = [wavHeader(sr, totalSamples)];
+    var chunkSamples = sr * 5;
+    var startSample = 0;
+
+    function makeStates(specs, t0){
+      return specs.map(function(sp){
+        var phase = 2*Math.PI*sp.freq*t0;
+        var delta = 2*Math.PI*sp.freq/sr;
+        return { sp:sp, sin:Math.sin(phase), cos:Math.cos(phase),
+                 stepSin:Math.sin(delta), stepCos:Math.cos(delta),
+                 frac:(sp.freq*t0) % 1, inc:sp.freq/sr };
+      });
+    }
+    function channelSum(states){
+      var sum = 0;
+      for(var i=0;i<states.length;i++){
+        var st = states[i];
+        if(st.sp.wave === "sine"){
+          sum += st.sin * st.sp.gain;
+          var ns = st.sin*st.stepCos + st.cos*st.stepSin;
+          var nc = st.cos*st.stepCos - st.sin*st.stepSin;
+          st.sin = ns; st.cos = nc;
+        } else {
+          sum += waveValue(st.sp.wave, st.frac) * st.sp.gain;
+          st.frac += st.inc;
+          if(st.frac >= 1) st.frac -= Math.floor(st.frac);
+        }
+      }
+      return sum;
+    }
+
+    function step(){
+      var n = Math.min(chunkSamples, totalSamples - startSample);
+      var t0 = startSample / sr;
+      var statesL = makeStates(specsL, t0);
+      var statesR = makeStates(specsR, t0);
+      var pcm = new Int16Array(n * 2);
+      for(var i=0;i<n;i++){
+        var idx = startSample + i;
+        var env = 1;
+        if(idx < fadeSamples) env = idx / fadeSamples;
+        else if(idx >= totalSamples - fadeSamples) env = (totalSamples - idx) / fadeSamples;
+        var l = clamp(channelSum(statesL) * env, -1, 1);
+        var r = clamp(channelSum(statesR) * env, -1, 1);
+        pcm[i*2] = Math.round(l * 32767);
+        pcm[i*2+1] = Math.round(r * 32767);
+      }
+      parts.push(pcm.buffer);
+      startSample += n;
+      progress.value = Math.round(startSample / totalSamples * 100);
+      if(startSample < totalSamples){
+        setTimeout(step, 0);
+      } else {
+        var blob = new Blob(parts, {type:"audio/wav"});
+        var name = state.mode === "layers"
+          ? (state.presetId === "custom"
+              ? "dual-tone-custom-layers-" + minutes + "min.wav"
+              : "dual-tone-preset" + state.presetId + "-" + minutes + "min.wav")
+          : "dual-tone-custom-" + minutes + "min.wav";
+        downloadBlob(blob, name);
+        setExportStatus("書き出しました：" + name + "（約" + Math.round(blob.size/1048576) + "MB）");
+        progress.classList.remove("show");
+        $("wavBtn").disabled = false;
+        exporting = false;
+      }
+    }
+    setTimeout(step, 30);
+  });
+
+  $("jsonSaveBtn").addEventListener("click", function(){
+    var data = {
+      app:"dual-tone-generator", version:1,
+      mode:state.mode, presetId:state.presetId, layers:state.layers,
+      custom:state.custom, swapped:state.swapped,
+      master:state.master, fadeSec:state.fadeSec, timerMin:state.timerMin
+    };
+    downloadBlob(new Blob([JSON.stringify(data, null, 2)], {type:"application/json"}),
+      "dual-tone-settings.json");
+    setExportStatus("設定JSONを保存しました。");
+  });
+
+  $("jsonLoadBtn").addEventListener("click", function(){ $("jsonFile").click(); });
+  $("jsonFile").addEventListener("change", function(){
+    var file = this.files && this.files[0];
+    this.value = "";
+    if(!file) return;
+    file.text().then(function(text){
+      var d = JSON.parse(text);
+      if(!d || !Array.isArray(d.layers) || d.layers.length === 0) throw new Error("bad format");
+      state.layers = d.layers.slice(0, MAX_LAYERS).map(function(l){
+        return {
+          base: clamp(parseFloat(l.base) || 200, 1, 20000),
+          diff: clamp(parseFloat(l.diff) || 0, -100, 100),
+          gain: clamp(parseFloat(l.gain) || 0, 0, 100),
+          on: l.on !== false
+        };
+      });
+      state.presetId = "custom";
+      if(d.custom && d.custom.left && d.custom.right){
+        ["left","right"].forEach(function(side){
+          var c = d.custom[side];
+          state.custom[side] = {
+            freq: clamp(parseFloat(c.freq) || 440, 1, 20000),
+            gain: clamp(parseFloat(c.gain) || 0, 0, 100),
+            wave: ["sine","triangle","square","sawtooth"].indexOf(c.wave) >= 0 ? c.wave : "sine"
+          };
+        });
+      }
+      state.swapped = !!d.swapped;
+      $("swapBtn").setAttribute("aria-pressed", state.swapped ? "true" : "false");
+      $("swapBtn").textContent = "左右反転：" + (state.swapped ? "ON" : "OFF");
+      if(isFinite(parseFloat(d.master))){
+        state.master = clamp(Math.round(parseFloat(d.master)), 0, 100);
+        $("masterRange").value = state.master;
+        $("masterVal").textContent = state.master + "%";
+        if(ctx && masterGain) masterGain.gain.setTargetAtTime((state.master/100)*0.9, ctx.currentTime, 0.05);
+      }
+      renderPresets(); renderLayers(); renderSummary(); syncCustomUI(); renderSpectrum();
+      if(d.mode === "custom" || d.mode === "layers") setMode(d.mode);
+      restartIfPlaying();
+      setExportStatus("設定を読み込みました。");
+    }).catch(function(){
+      setExportStatus("読み込めませんでした。このアプリで保存した設定JSONを選んでください。");
+    });
+  });
+
+  /* ---------- init ---------- */
+  renderPresets();
+  renderLayers();
+  renderSummary();
+  syncCustomUI();
+  renderSpectrum();
+  setPlayingUI();
+})();
+</script>
+</body>
+</html>
